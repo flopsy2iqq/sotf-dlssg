@@ -1,5 +1,5 @@
 @echo off
-rem Collects the sotf-dlssg logs into one zip next to this file: runs
-rem ..\scripts\collect-logs.ps1 of this package, from any current folder.
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\scripts\collect-logs.ps1" -OutDir "%~dp0." %*
+rem Collects the sotf-dlssg logs into one zip on the desktop: runs
+rem ..\scripts\collect-logs.ps1 of this package.
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\scripts\collect-logs.ps1" %*
 exit /b %ERRORLEVEL%

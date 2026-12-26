@@ -1,6 +1,6 @@
 # Exceptions to the GPL-3.0
 
-sotf-dlssg is licensed under the GNU General Public License version 3 (see LICENSE) with the two exceptions below. They are copied unchanged from [open-shaders](https://github.com/alandtse/open-shaders/blob/dev/EXCEPTIONS.md), whose Skyrim frame generation design this project follows. Together they allow sotf-dlssg to be combined with Assetto Corsa (`acs.exe`), Custom Shaders Patch, ReShade, and NVIDIA's Streamline and NGX binaries.
+sotf-dlssg is licensed under the GNU General Public License version 3 (see LICENSE) with the two exceptions below. They are copied unchanged from [open-shaders](https://github.com/alandtse/open-shaders/blob/dev/EXCEPTIONS.md), whose Skyrim frame generation design this project follows. Together they allow sotf-dlssg to be combined with Sons Of The Forest (`SonsOfTheForest.exe` and the Unity engine files it loads) and with NVIDIA's Streamline and NGX binaries.
 
 ---
 

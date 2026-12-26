@@ -1,42 +1,71 @@
 <#
 .SYNOPSIS
-  Helpers shared by dev-install.ps1 and dev-uninstall.ps1 (dot-sourced).
+  Constants and helpers shared by the installer, the uninstaller, the log
+  collector and the release scripts (dot-sourced).
 
 .DESCRIPTION
-  Defines functions only; it changes nothing when dot-sourced.
-
-  ReShade.ini is edited at the byte level. Each byte is mapped to one char
-  (ISO-8859-1), so lines that are not touched are written back exactly as they
-  were, whatever their encoding. Values this project writes are encoded as
-  UTF-8 first.
+  Defines functions and constants only; it changes nothing when dot-sourced.
 #>
 
 $script:SfgDllName = 'sotf-dlssg.dll'
 $script:SfgDataDirName = 'sotf-dlssg'
-# DLLs the bridge may import (spec 6.1, 12): present in System32 on every
-# Windows 10/11 x64 installation. Never VERSION.dll (the spoof's name), the VC
-# runtime, d3d11/d3d12/dxgi or d3dcompiler.
+
+# ---------------------------------------------------------------------------
+# The game
+
+$script:SfgGameName = 'Sons Of The Forest'
+$script:SfgGameExe = 'SonsOfTheForest.exe'
+# The dedicated server's program: a folder with it is refused.
+$script:SfgServerExe = 'SonsOfTheForestDS.exe'
+$script:SfgSteamAppId = '1326470'
+# The folder Steam installs the game into, when its manifest names none.
+$script:SfgSteamFolder = 'Sons Of The Forest'
+# NVIDIA's own driver profile that holds SonsOfTheForest.exe, in any folder.
+$script:SfgDriverProfileName = 'Sons of the Forest'
+
+# ---------------------------------------------------------------------------
+# What the install puts where (paths relative to the game folder)
+
+# The bridge. UnityPlayer.dll loads dxgi.dll by name, so it has to have that name.
+$script:SfgBridgeRel = 'dxgi.dll'
+# dlssg_for_sm86 and MFG-Unlocker are both named version.dll, the name that the
+# mod loader RedLoader uses next to the game's exe. Each goes into a folder of
+# its own, and the bridge loads it by its full path. These two constants are the
+# only place that names the folders. With '' for the first one, dlssg_for_sm86
+# goes next to SonsOfTheForest.exe; a version.dll there that is not ours
+# (RedLoader's, for example) then keeps it out.
+$script:SfgSpoofRelDir = 'sotf-dlssg\spoof'
+$script:SfgMfgRelDir = 'sotf-dlssg\mfg'
+# The Streamline runtime the bridge loads.
+$script:SfgSlDirName = 'sl'
+$script:SfgConfigName = 'sotf-dlssg.ini'
+# The record of the install, which the next install and the uninstaller read.
+$script:SfgManifestRel = 'sotf-dlssg\install\manifest.json'
+$script:SfgManifestSchema = 1
+# The uninstaller, the log collector and the driver-profile helper in
+# <game>\sotf-dlssg, and the folder there with the scripts the two run.
+$script:SfgToolsScriptsDirName = 'scripts'
+$script:SfgToolBats = @('uninstall.bat', 'collect-logs.bat')
+
+# DLLs the bridge may import: present in System32 on every Windows 10/11 x64
+# installation. Never VERSION.dll (a name that proxies use), the VC runtime,
+# d3d11/d3d12/dxgi or d3dcompiler.
 $script:SfgImportAllowList = @('KERNEL32.dll', 'USER32.dll', 'ADVAPI32.dll', 'SHELL32.dll', 'ole32.dll')
-# The installer's driver-profile helper, which may run elevated from the game
-# folder: KERNEL32 only (a KnownDLL, never taken from the helper's own folder).
+# The driver-profile helper, which may run elevated from the game folder:
+# KERNEL32 only (a KnownDLL, never taken from the helper's own folder).
 $script:SfgDrsHelperName = 'sotf-dlssg-drs.exe'
 $script:SfgHelperImportAllowList = @('KERNEL32.dll')
-# The Streamline runtime the bridge loads from <game>\sotf-dlssg\sl (spec 6.3,
-# 12); each DLL must carry NVIDIA's Authenticode signature.
-$script:SfgSlDirName = 'sl'
+
+# ---------------------------------------------------------------------------
+# Streamline 2.14.1: streamline-sdk-v2.14.1.zip of NVIDIA's GitHub release,
+# pinned by size and SHA-256 (fetch-deps.ps1 downloads it and checks both), and
+# the SHA-256 of each file the install copies from the zip's bin\x64 into
+# <game>\sotf-dlssg\sl: the six DLLs, which must also carry NVIDIA's
+# Authenticode signature, and the two license files next to them. An upgrade
+# uses the installed copy again instead of downloading the zip when every one
+# of these files is there and intact (Get-StreamlineRuntimeProblem).
 $script:SfgSlDlls = @('sl.interposer.dll', 'sl.common.dll', 'sl.dlss_g.dll', 'sl.reflex.dll', 'sl.pcl.dll', 'nvngx_dlssg.dll')
 $script:SfgSlSignerCn = 'NVIDIA Corporation'
-# Streamline 2.14.1: streamline-sdk-v2.14.1.zip of NVIDIA's GitHub release,
-# pinned by size and SHA-256 (fetch-deps.ps1 downloads it and checks both),
-# and the SHA-256 of each file the install copies from the zip's bin\x64
-# into <game>\sotf-dlssg\sl: the six DLLs and the two license files next to
-# them. These are the hashes that fetch-deps.ps1 wrote into
-# deps\streamline-2.14.1.sha256 when it extracted the pinned zip, and
-# fetch-deps.ps1 checks every extraction against them. An upgrade uses the
-# installed copy again instead of downloading the zip when each of these
-# files is in <game>\sotf-dlssg\sl with its hash and each DLL carries NVIDIA's
-# signature (Get-StreamlineRuntimeProblem). tools\test-dev-scripts.ps1 (SLP)
-# compares them with deps\streamline-2.14.1.sha256.
 $script:SfgSlVersion = '2.14.1'
 $script:SfgSlZipSize = 275994000
 $script:SfgSlZipSha256 = '92c4d954631a1710da86ca3fa8d5034f2b9503838c95fc4ae977ae149319781b'
@@ -50,19 +79,12 @@ $script:SfgSlRuntimeSha256 = [ordered]@{
     'nvngx_dlss.license.txt' = '3027f23ca5a46dd9cb8183fbd522983a86f64d7daac5982912bf9f214671f294'
     'reflex.license.txt'     = 'ebf83c07fb3b2939908c3795d887afde3161c89a28ba391724efc784ce1bdabe'
 }
-# The uninstaller and the log collector that the package install puts into
-# <game>\sotf-dlssg (the manifest's "tools"): .bat files directly in it, and
-# the scripts they run in its scripts\ folder. Nothing else there is a tool.
-$script:SfgToolsScriptsDirName = 'scripts'
-# In that scripts\ folder: the list of the other tool files with their
-# SHA-256, which make-test-package.ps1 writes. The uninstaller there removes
-# its own files by it when the manifest records none (see uninstall.ps1).
-$script:SfgToolsListName = 'tools.json'
-$script:SfgGameExe = 'acs.exe'
-$script:SfgSteamAppId = '244210'
+
 $script:Latin1 = [System.Text.Encoding]::GetEncoding(28591)
 $script:Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-$script:IniTrimChars = [char[]]@([char]32, [char]9)
+
+# ---------------------------------------------------------------------------
+# Errors and files
 
 # A refusal is an expected stop with a message for the user; anything else is
 # reported as an unexpected error with its script position.
@@ -78,15 +100,6 @@ function Test-IsRefusal($ErrorRecord) {
 
 function Get-Sha256OfFile([string]$Path) {
     return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
-}
-
-function Get-Sha256OfBytes([byte[]]$Bytes) {
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    try {
-        return ([BitConverter]::ToString($sha.ComputeHash($Bytes)) -replace '-', '').ToLowerInvariant()
-    } finally {
-        $sha.Dispose()
-    }
 }
 
 # Empty when the file carries a valid Authenticode signature whose signer's
@@ -118,17 +131,6 @@ function Get-StreamlineRuntimeProblem([string]$Dir) {
     return ''
 }
 
-# True when $Rel (relative to the game folder) may be a tool file: a .bat
-# file directly in <game>\sotf-dlssg, a file in <game>\sotf-dlssg\scripts, or the
-# driver-profile helper <game>\sotf-dlssg\sotf-dlssg-drs.exe, which the
-# uninstaller runs to restore NVIDIA Smooth Motion.
-function Test-ToolRelPath([string]$Rel) {
-    if ($Rel -ieq "$($script:SfgDataDirName)\$($script:SfgDrsHelperName)") { return $true }
-    $name = '[^\\/:*?"<>|]+'
-    return $Rel -match ('^' + [regex]::Escape($script:SfgDataDirName) + '\\(?:' + $name + '\.bat|' +
-        [regex]::Escape($script:SfgToolsScriptsDirName) + '\\' + $name + ')$')
-}
-
 function Get-NormalizedPath([string]$Path) {
     $full = [System.IO.Path]::GetFullPath($Path)
     if ($full.Length -gt 3) { $full = $full.TrimEnd('\', '/') }
@@ -137,24 +139,6 @@ function Get-NormalizedPath([string]$Path) {
 
 function Test-SamePath([string]$A, [string]$B) {
     return [string]::Equals((Get-NormalizedPath $A), (Get-NormalizedPath $B), [System.StringComparison]::OrdinalIgnoreCase)
-}
-
-# Resolves a path written in a ReShade setting relative to $BaseDir. Relative
-# names are joined to $BaseDir, as std::filesystem::path operator/ does.
-function Resolve-PathSetting([string]$BaseDir, [string]$Value, [string]$What) {
-    if ($Value.Contains('%')) {
-        Stop-Refused "$What '$Value' contains an environment variable, which this script does not expand. Use a plain path."
-    }
-    if ($Value -match '^[A-Za-z]:[\\/]' -or $Value -match '^[\\/]{2}') {
-        return Get-NormalizedPath $Value
-    }
-    if ($Value -match '^[\\/]') {
-        return Get-NormalizedPath ([System.IO.Path]::GetPathRoot((Get-NormalizedPath $BaseDir)).TrimEnd('\') + $Value)
-    }
-    if ($Value -match '^[A-Za-z]:') {
-        Stop-Refused "$What '$Value' is relative to the current directory of drive $($Value.Substring(0, 2)), which this script does not support. Use an absolute path."
-    }
-    return Get-NormalizedPath (Join-Path $BaseDir $Value)
 }
 
 # True when the error, or any exception inside it, is an access-denied
@@ -171,14 +155,59 @@ function Test-AccessDenied($ErrorRecord) {
 }
 
 function Write-AccessDeniedHint([string]$GameDir) {
-    Write-Host '  Windows denied access to the game folder. When Assetto Corsa is under C:\Program Files (x86),'
+    Write-Host "  Windows denied access to the game folder. When $($script:SfgGameName) is under C:\Program Files (x86),"
     Write-Host '  only an elevated PowerShell may change it: open the Start menu, right-click Windows PowerShell,'
     Write-Host '  choose "Run as administrator", and run the same command again there.'
     if ($GameDir) { Write-Host "  (game folder: $GameDir)" }
 }
 
-# ReShade's dxgi.dll is recognised by its version resource ProductName.
-function Get-DxgiProductName([string]$Path) {
+# Where a file of the two version.dll projects goes, relative to the game folder.
+function Get-SpoofRel([string]$Name) {
+    if ($script:SfgSpoofRelDir) { return "$($script:SfgSpoofRelDir)\$Name" }
+    return $Name
+}
+function Get-MfgRel { return "$($script:SfgMfgRelDir)\version.dll" }
+
+# True when $Rel, a path a manifest names, is one the install can have
+# written: the bridge, a dlssg_for_sm86 file, or a file inside
+# <game>\sotf-dlssg. Anything else in a manifest is never touched.
+function Test-InstalledRelPath([string]$Rel) {
+    if (-not $Rel -or $Rel -match '[/:*?"<>|]' -or $Rel -match '(^|\\)\.*(\\|$)') { return $false }
+    if ($Rel -ieq $script:SfgBridgeRel) { return $true }
+    foreach ($name in $script:SfgSpoofNames) { if ($Rel -ieq (Get-SpoofRel $name)) { return $true } }
+    return $Rel.StartsWith("$($script:SfgDataDirName)\", [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+# True when $Rel (relative to the game folder) is one of the tools: a .bat file
+# or the driver-profile helper directly in <game>\sotf-dlssg, or a file in its
+# scripts folder.
+function Test-ToolRelPath([string]$Rel) {
+    foreach ($name in @($script:SfgToolBats) + $script:SfgDrsHelperName) {
+        if ($Rel -ieq "$($script:SfgDataDirName)\$name") { return $true }
+    }
+    return $Rel -match ('^(?i:' + [regex]::Escape("$($script:SfgDataDirName)\$($script:SfgToolsScriptsDirName)\") + ')[^\\/:*?"<>|]+$')
+}
+
+# Deletes a folder of ours with everything in it. A link or junction inside is
+# removed itself, never what it points to.
+function Remove-OwnFolder([string]$Dir) {
+    if (-not (Test-Path -LiteralPath $Dir)) { return }
+    $self = Get-Item -LiteralPath $Dir -Force
+    if ($self.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        [System.IO.Directory]::Delete($self.FullName, $false)
+        return
+    }
+    foreach ($item in @(Get-ChildItem -LiteralPath $Dir -Force)) {
+        if ($item.PSIsContainer) { Remove-OwnFolder $item.FullName } else { Remove-Item -LiteralPath $item.FullName -Force }
+    }
+    Remove-Item -LiteralPath $Dir -Force
+}
+
+# ---------------------------------------------------------------------------
+# What is in the game folder
+
+# The version resource's ProductName, '' without one.
+function Get-FileProductName([string]$Path) {
     try {
         $name = (Get-Item -LiteralPath $Path).VersionInfo.ProductName
         if ($name) { return $name.Trim() }
@@ -186,9 +215,54 @@ function Get-DxgiProductName([string]$Path) {
     return ''
 }
 
+# True for a build of this project's bridge: it exports CreateDXGIFactory1 and
+# holds the project's name, which it writes into its log.
+function Test-OurBridge([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    try {
+        if (@((Get-PeInfo $Path).Exports) -notcontains 'CreateDXGIFactory1') { return $false }
+        return $script:Latin1.GetString([System.IO.File]::ReadAllBytes($Path)).Contains('sotf-dlssg')
+    } catch {
+        return $false
+    }
+}
+
+# Empty when the game folder has no dxgi.dll or this project's; otherwise why
+# the install stops there, and what the user can do. A dxgi.dll of another
+# program is never replaced.
+function Get-ForeignDxgiProblem([string]$GameDir) {
+    $path = Join-Path $GameDir $script:SfgBridgeRel
+    if (-not (Test-Path -LiteralPath $path) -or (Test-OurBridge $path)) { return '' }
+    $product = Get-FileProductName $path
+    if ($product -eq 'ReShade') {
+        return ("ReShade is installed for this game as $path, and sotf-dlssg needs that file name itself. It was left as it is. " +
+            'Choose one: (1) remove ReShade from this game with the ReShade setup program (it asks for the game and offers ' +
+            '"Uninstall"); or (2) rename ReShade''s dxgi.dll in the game folder to d3d11.dll, a name ReShade also works under ' +
+            '(nobody has tested it together with sotf-dlssg). Then run install.bat again')
+    }
+    $what = if ($product) { "It says it is `"$product`"" } else { 'It does not say which program it belongs to' }
+    return ("another program's dxgi.dll is in the game folder ($path). $what. sotf-dlssg needs that file name itself and never " +
+        'replaces a file it did not install. If you no longer use that program, uninstall it, or rename the file, then run install.bat again')
+}
+
+# The mod loader RedLoader: its version.dll next to the exe and its folder.
+# It is only named in a message; no script here ever changes its files.
+function Test-RedLoader([string]$GameDir) {
+    return (Test-Path -LiteralPath (Join-Path $GameDir '_RedLoader') -PathType Container)
+}
+
 function Get-RunningGame {
     $name = [System.IO.Path]::GetFileNameWithoutExtension($script:SfgGameExe)
     return @(Get-Process -Name $name -ErrorAction SilentlyContinue)
+}
+
+# Refuses while the game runs.
+function Assert-GameClosed {
+    $running = @(Get-RunningGame)
+    if ($running.Count -gt 0) {
+        Stop-Refused ("$($script:SfgGameExe) is running (process $(($running | ForEach-Object { $_.Id }) -join ', ')). " +
+            "Close $($script:SfgGameName) first.")
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -233,18 +307,19 @@ function Get-SteamLibraries([string]$SteamRoot) {
 }
 
 # [IO.Path]::Combine, not Join-Path: Join-Path throws for a drive that does
-# not exist (GitHub issue 13).
+# not exist.
 function Get-AppInstallDirName([string]$Library) {
     $acf = [IO.Path]::Combine($Library, 'steamapps', "appmanifest_$($script:SfgSteamAppId).acf")
     if (Test-Path -LiteralPath $acf -PathType Leaf) {
         $m = [regex]::Match([System.IO.File]::ReadAllText($acf), '(?m)^\s*"installdir"\s+"((?:[^"\\]|\\.)*)"')
         if ($m.Success -and $m.Groups[1].Value) { return ($m.Groups[1].Value -replace '\\(.)', '$1') }
     }
-    return 'assettocorsa'
+    return $script:SfgSteamFolder
 }
 
-# The libraries the last Find-AssettoCorsaDir could not search, as
-# "<library> (<why>)"; Resolve-GameDir names them when the game is not found.
+
+# The libraries the last Find-GameDir could not search, as "<library> (<why>)";
+# Resolve-GameDir names them when the game is not found.
 $script:SfgSkippedLibraries = @()
 
 # Why a library folder that Test-Path does not find is missing.
@@ -257,11 +332,11 @@ function Get-MissingLibraryReason([string]$Library) {
 }
 
 # With -SteamPath only that Steam folder is searched; otherwise the Steam
-# folders from the registry. Returns $null when acs.exe is not found. A
-# library that cannot be searched (its drive no longer exists, GitHub issue
-# 13, or its path is not usable) is skipped and recorded in
-# $script:SfgSkippedLibraries, so that the search goes on with the next one.
-function Find-AssettoCorsaDir([string]$SteamPath) {
+# folders from the registry. $null when the game is not found. A library that
+# cannot be searched (its drive no longer exists, or its path is not usable)
+# is skipped and recorded in $script:SfgSkippedLibraries, and the search goes
+# on with the next one.
+function Find-GameDir([string]$SteamPath) {
     $script:SfgSkippedLibraries = @()
     $roots = if ($SteamPath) { @($SteamPath) } else { @(Get-SteamRoots) }
     foreach ($root in $roots) {
@@ -273,9 +348,7 @@ function Find-AssettoCorsaDir([string]$SteamPath) {
                     continue
                 }
                 $candidate = [IO.Path]::Combine($library, 'steamapps', 'common', (Get-AppInstallDirName $library))
-                if (Test-Path -LiteralPath ([IO.Path]::Combine($candidate, $script:SfgGameExe)) -PathType Leaf) {
-                    return Get-NormalizedPath $candidate
-                }
+                if (-not (Get-GameFolderProblem $candidate)) { return Get-NormalizedPath $candidate }
             } catch {
                 $script:SfgSkippedLibraries += "$library ($($_.Exception.Message))"
                 continue
@@ -285,25 +358,34 @@ function Find-AssettoCorsaDir([string]$SteamPath) {
     return $null
 }
 
-# -SteamPath: search only that Steam folder (see Find-AssettoCorsaDir).
+# Empty when $Dir is the game's folder; otherwise what is wrong with it.
+function Get-GameFolderProblem([string]$Dir) {
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return "'$Dir' is not a folder" }
+    if (Test-Path -LiteralPath ([IO.Path]::Combine($Dir, $script:SfgServerExe)) -PathType Leaf) {
+        return ("'$Dir' is a dedicated server ($($script:SfgServerExe)). A server draws no picture, so frame generation has nothing " +
+            "to do there. Install sotf-dlssg into the game itself, the folder with $($script:SfgGameExe)")
+    }
+    if (-not (Test-Path -LiteralPath ([IO.Path]::Combine($Dir, $script:SfgGameExe)) -PathType Leaf)) {
+        return "'$Dir' has no $($script:SfgGameExe), so it is not the $($script:SfgGameName) folder"
+    }
+    return ''
+}
+
+# The game folder: -GameDir, or the one found through Steam (-SteamPath:
+# search only that Steam folder). Refuses a folder that is not the game's.
 function Resolve-GameDir([string]$GameDir, [string]$SteamPath = '') {
     if (-not $GameDir) {
-        $found = Find-AssettoCorsaDir $SteamPath
+        $found = Find-GameDir $SteamPath
         if (-not $found) {
             $skipped = @($script:SfgSkippedLibraries)
             $why = if ($skipped.Count) { " Skipped Steam libraries: $($skipped -join '; ')." } else { '' }
-            Stop-Refused "Assetto Corsa was not found through Steam's libraryfolders.vdf.$why Pass -GameDir <folder that contains acs.exe>."
+            Stop-Refused "$($script:SfgGameName) was not found in Steam's libraries.$why Pass -GameDir <the folder with $($script:SfgGameExe)>."
         }
         return $found
     }
-    if (-not (Test-Path -LiteralPath $GameDir -PathType Container)) {
-        Stop-Refused "-GameDir '$GameDir' is not a folder."
-    }
-    $full = Get-NormalizedPath (Resolve-Path -LiteralPath $GameDir).ProviderPath
-    if (-not (Test-Path -LiteralPath (Join-Path $full $script:SfgGameExe) -PathType Leaf)) {
-        Stop-Refused "'$full' has no $($script:SfgGameExe); it is not the Assetto Corsa folder."
-    }
-    return $full
+    $problem = Get-GameFolderProblem $GameDir
+    if ($problem) { Stop-Refused "$problem." }
+    return Get-NormalizedPath (Resolve-Path -LiteralPath $GameDir).ProviderPath
 }
 
 # ---------------------------------------------------------------------------
@@ -419,8 +501,8 @@ function Get-PeInfo([string]$Path) {
     }
 }
 
-# Problems that would make ReShade crash or misbehave with this DLL as its
-# ProxyLibrary. An empty result means the DLL is acceptable.
+# Problems that keep a DLL from being installed as the game's dxgi.dll: an
+# empty result means it is acceptable.
 function Test-BridgeDll([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @("file not found: $Path") }
     try {
@@ -432,15 +514,12 @@ function Test-BridgeDll([string]$Path) {
     if ($info.Machine -ne 0x8664) { $problems += ('not an x64 image (machine 0x{0:X})' -f $info.Machine) }
     if (-not $info.IsDll) { $problems += 'not a DLL' }
     if ($info.Exports -notcontains 'CreateDXGIFactory1') {
-        $problems += 'does not export CreateDXGIFactory1; ReShade would call a null function and the game would crash'
-    }
-    foreach ($name in @('ReShadeVersion', 'ReShadeRegisterAddon', 'ReShadeUnregisterAddon')) {
-        if ($info.Exports -contains $name) { $problems += "exports $name, which breaks ReShade when this DLL is its ProxyLibrary" }
+        $problems += 'does not export CreateDXGIFactory1; the game could not start with it as its dxgi.dll'
     }
     # -notcontains compares case-insensitively, like the loader.
     foreach ($name in @($info.Imports)) {
         if ($script:SfgImportAllowList -notcontains $name) {
-            $problems += "imports $name, which is outside the allow-list ($($script:SfgImportAllowList -join ', ')); if it failed to load, ReShade would crash the game at start"
+            $problems += "imports $name, which is outside the allow-list ($($script:SfgImportAllowList -join ', ')); if that DLL failed to load, the game would not start"
         }
     }
     foreach ($name in @($info.DelayImports)) {
@@ -450,277 +529,6 @@ function Test-BridgeDll([string]$Path) {
     }
     return $problems
 }
-
-# ---------------------------------------------------------------------------
-# INI line model
-
-function ConvertTo-RawText([string]$Text) { return $script:Latin1.GetString($script:Utf8NoBom.GetBytes($Text)) }
-function ConvertFrom-RawText([string]$Raw) { return $script:Utf8NoBom.GetString($script:Latin1.GetBytes($Raw)) }
-
-function ConvertFrom-IniBytes([byte[]]$Bytes) {
-    $bom = $Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF
-    $start = 0
-    if ($bom) { $start = 3 }
-    $text = $script:Latin1.GetString($Bytes, $start, $Bytes.Length - $start)
-    $lines = New-Object System.Collections.ArrayList
-    $pos = 0
-    while ($pos -lt $text.Length) {
-        $nl = $text.IndexOf([char]10, $pos)
-        if ($nl -lt 0) {
-            [void]$lines.Add([pscustomobject]@{ Text = $text.Substring($pos); Eol = '' })
-            break
-        }
-        $end = $nl
-        $eol = "`n"
-        if ($end -gt $pos -and $text[$end - 1] -eq [char]13) {
-            $end--
-            $eol = "`r`n"
-        }
-        [void]$lines.Add([pscustomobject]@{ Text = $text.Substring($pos, $end - $pos); Eol = $eol })
-        $pos = $nl + 1
-    }
-    return [pscustomobject]@{ Bom = $bom; Lines = $lines }
-}
-
-function ConvertTo-IniBytes($Doc) {
-    $sb = New-Object System.Text.StringBuilder
-    foreach ($line in $Doc.Lines) { [void]$sb.Append($line.Text).Append($line.Eol) }
-    $body = $script:Latin1.GetBytes($sb.ToString())
-    if (-not $Doc.Bom) { return , $body }
-    $all = New-Object byte[] ($body.Length + 3)
-    $all[0] = 0xEF; $all[1] = 0xBB; $all[2] = 0xBF
-    [Array]::Copy($body, 0, $all, 3, $body.Length)
-    return , $all
-}
-
-function Read-IniDoc([string]$Path) { return ConvertFrom-IniBytes ([System.IO.File]::ReadAllBytes($Path)) }
-
-function Get-IniLineInfo([string]$Text) {
-    $t = $Text.Trim($script:IniTrimChars)
-    if ($t.Length -eq 0) { return [pscustomobject]@{ Kind = 'blank'; Name = $null; Key = $null; Value = $null } }
-    if ($t[0] -eq '[') {
-        $close = $t.IndexOf(']')
-        $name = if ($close -gt 0) { $t.Substring(1, $close - 1) } else { $t.Substring(1) }
-        return [pscustomobject]@{ Kind = 'section'; Name = $name.Trim($script:IniTrimChars); Key = $null; Value = $null }
-    }
-    if ($t[0] -eq ';' -or $t[0] -eq '#' -or $t.StartsWith('//')) {
-        return [pscustomobject]@{ Kind = 'comment'; Name = $null; Key = $null; Value = $null }
-    }
-    $eq = $t.IndexOf('=')
-    if ($eq -lt 0) { return [pscustomobject]@{ Kind = 'other'; Name = $null; Key = $null; Value = $null } }
-    return [pscustomobject]@{
-        Kind  = 'key'
-        Name  = $null
-        Key   = $t.Substring(0, $eq).Trim($script:IniTrimChars)
-        Value = $t.Substring($eq + 1).Trim($script:IniTrimChars)
-    }
-}
-
-# Every block of the named section (case-insensitive): Header is the index of
-# the "[NAME]" line, End the index of the next section header or the line count.
-function Get-IniSections($Doc, [string]$Name) {
-    $blocks = @()
-    $current = $null
-    for ($i = 0; $i -lt $Doc.Lines.Count; $i++) {
-        $info = Get-IniLineInfo $Doc.Lines[$i].Text
-        if ($info.Kind -ne 'section') { continue }
-        if ($current) { $current.End = $i; $blocks += $current; $current = $null }
-        if ([string]::Equals($info.Name, $Name, [System.StringComparison]::OrdinalIgnoreCase)) {
-            $current = [pscustomobject]@{ Header = $i; End = $Doc.Lines.Count }
-        }
-    }
-    if ($current) { $blocks += $current }
-    return $blocks
-}
-
-function Find-IniKeyLines($Doc, $Block, [string]$Key) {
-    $found = @()
-    for ($i = $Block.Header + 1; $i -lt $Block.End; $i++) {
-        $info = Get-IniLineInfo $Doc.Lines[$i].Text
-        if ($info.Kind -eq 'key' -and [string]::Equals($info.Key, $Key, [System.StringComparison]::OrdinalIgnoreCase)) {
-            $found += $i
-        }
-    }
-    return $found
-}
-
-# Decoded value of the key line at $Index, with surrounding double quotes removed.
-function Get-IniValueAt($Doc, [int]$Index) {
-    $value = ConvertFrom-RawText (Get-IniLineInfo $Doc.Lines[$Index].Text).Value
-    if ($value.Length -ge 2 -and $value.StartsWith('"') -and $value.EndsWith('"')) { $value = $value.Substring(1, $value.Length - 2) }
-    return $value
-}
-
-# First value of section/key, like GetPrivateProfileString; $null when absent.
-function Get-IniFirstValue($Doc, [string]$Section, [string]$Key) {
-    foreach ($block in @(Get-IniSections $Doc $Section)) {
-        $lines = @(Find-IniKeyLines $Doc $block $Key)
-        if ($lines.Count -gt 0) { return Get-IniValueAt $Doc $lines[0] }
-    }
-    return $null
-}
-
-function Get-DominantEol($Doc) {
-    $crlf = @($Doc.Lines | Where-Object { $_.Eol -eq "`r`n" }).Count
-    $lf = @($Doc.Lines | Where-Object { $_.Eol -eq "`n" }).Count
-    if ($lf -gt $crlf) { return "`n" }
-    return "`r`n"
-}
-
-# Inserts lines before $Index. A file that ended without a line break still
-# does afterwards: the previous last line gets the break and the new last line
-# goes without one. Remove-IniLine undoes exactly this.
-function Add-IniLines($Doc, [int]$Index, [string[]]$Texts) {
-    $eol = Get-DominantEol $Doc
-    $atEnd = $Index -eq $Doc.Lines.Count
-    $noFinalBreak = $atEnd -and $Index -gt 0 -and $Doc.Lines[$Index - 1].Eol -eq ''
-    if ($noFinalBreak) { $Doc.Lines[$Index - 1].Eol = $eol }
-    for ($i = 0; $i -lt $Texts.Count; $i++) {
-        $lineEol = $eol
-        if ($noFinalBreak -and $i -eq $Texts.Count - 1) { $lineEol = '' }
-        $Doc.Lines.Insert($Index + $i, [pscustomobject]@{ Text = $Texts[$i]; Eol = $lineEol })
-    }
-}
-
-function Remove-IniLine($Doc, [int]$Index) {
-    $line = $Doc.Lines[$Index]
-    $Doc.Lines.RemoveAt($Index)
-    if ($line.Eol -eq '' -and $Index -gt 0 -and $Index -eq $Doc.Lines.Count) { $Doc.Lines[$Index - 1].Eol = '' }
-}
-
-# ---------------------------------------------------------------------------
-# ReShade specifics
-
-function Test-NamesOurDll([string]$Value) {
-    if (-not $Value) { return $false }
-    $leaf = ($Value -split '[\\/]')[-1].Trim()
-    return [string]::Equals($leaf, $script:SfgDllName, [System.StringComparison]::OrdinalIgnoreCase)
-}
-
-# Anything but an empty value, 0 or false counts as enabled; this errs on the
-# side of "ReShade loads the proxy".
-function Test-EnabledValue([string]$Value) {
-    if ($null -eq $Value) { return $false }
-    $v = $Value.Trim()
-    return -not ($v -eq '' -or $v -eq '0' -or $v -ieq 'false')
-}
-
-# ReShade 6.8.0's base path for a dxgi.dll in the game folder: [INSTALL]
-# BasePath from <game>\ReShade.ini (relative to the game folder), else the
-# RESHADE_BASE_PATH_OVERRIDE environment variable, else the game folder.
-function Resolve-ReShadeBase([string]$GameDir) {
-    $gameIni = Join-Path $GameDir 'ReShade.ini'
-    if (Test-Path -LiteralPath $gameIni -PathType Leaf) {
-        $basePath = Get-IniFirstValue (Read-IniDoc $gameIni) 'INSTALL' 'BasePath'
-        if ($basePath) {
-            $dir = Resolve-PathSetting $GameDir $basePath "[INSTALL] BasePath in $gameIni"
-            if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
-                Stop-Refused "[INSTALL] BasePath in $gameIni points to '$dir', which is not a folder. Fix BasePath first."
-            }
-            return [pscustomobject]@{ BasePath = $dir; Source = "[INSTALL] BasePath=$basePath in $gameIni"; Ini = Join-Path $dir 'ReShade.ini' }
-        }
-    }
-    $override = [Environment]::GetEnvironmentVariable('RESHADE_BASE_PATH_OVERRIDE')
-    if ($override) {
-        $dir = Resolve-PathSetting $GameDir $override 'RESHADE_BASE_PATH_OVERRIDE'
-        if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
-            Stop-Refused "RESHADE_BASE_PATH_OVERRIDE points to '$dir', which is not a folder. Fix or clear the variable first."
-        }
-        return [pscustomobject]@{ BasePath = $dir; Source = "RESHADE_BASE_PATH_OVERRIDE=$override"; Ini = Join-Path $dir 'ReShade.ini' }
-    }
-    return [pscustomobject]@{ BasePath = $GameDir; Source = 'game folder'; Ini = Join-Path $GameDir 'ReShade.ini' }
-}
-
-# Every EnableProxyLibrary and ProxyLibrary value in every [PROXY] block.
-function Get-ProxyKeyValues($Doc) {
-    $enable = @()
-    $proxy = @()
-    foreach ($block in @(Get-IniSections $Doc 'PROXY')) {
-        foreach ($i in @(Find-IniKeyLines $Doc $block 'EnableProxyLibrary')) { $enable += Get-IniValueAt $Doc $i }
-        foreach ($i in @(Find-IniKeyLines $Doc $block 'ProxyLibrary')) { $proxy += Get-IniValueAt $Doc $i }
-    }
-    return [pscustomobject]@{ Enable = $enable; Proxy = $proxy }
-}
-
-# Conservative: true when any EnableProxyLibrary is on and any ProxyLibrary
-# names our DLL, whichever duplicate ReShade would actually use.
-function Test-DocLoadsOurDll($Doc) {
-    $v = Get-ProxyKeyValues $Doc
-    $enabled = @($v.Enable | Where-Object { Test-EnabledValue $_ }).Count -gt 0
-    $ours = @($v.Proxy | Where-Object { Test-NamesOurDll $_ }).Count -gt 0
-    return $enabled -and $ours
-}
-
-function Format-ProxyKeys($Doc) {
-    $v = Get-ProxyKeyValues $Doc
-    $e = if (@($v.Enable).Count) { ($v.Enable | ForEach-Object { "'$_'" }) -join ', ' } else { '(missing)' }
-    $p = if (@($v.Proxy).Count) { ($v.Proxy | ForEach-Object { "'$_'" }) -join ', ' } else { '(missing)' }
-    return "EnableProxyLibrary=$e ProxyLibrary=$p"
-}
-
-# Reverts the [PROXY] keys recorded in $Reshade (the manifest's "reshade"
-# object): dev-uninstall.ps1, and dev-install.ps1 -AutoUpgrade when it leaves
-# ReShade mode. Returns the lines to report.
-function Restore-ProxyKeys($Doc, $Reshade) {
-    $report = @()
-    $blocks = @(Get-IniSections $Doc 'PROXY')
-    if ($blocks.Count -ne 1) {
-        return @("ReShade.ini has $($blocks.Count) [PROXY] sections now; left unchanged")
-    }
-    $block = $blocks[0]
-    $proxyLines = @(Find-IniKeyLines $Doc $block 'ProxyLibrary')
-    $enableLines = @(Find-IniKeyLines $Doc $block 'EnableProxyLibrary')
-    $proxyWritten = [string]$Reshade.keys.ProxyLibrary.written
-    $enableWritten = [string]$Reshade.keys.EnableProxyLibrary.written
-
-    $proxyOurs = $proxyLines.Count -eq 1 -and
-        [string]::Equals((Get-IniValueAt $Doc $proxyLines[0]).Trim(), $proxyWritten, [System.StringComparison]::OrdinalIgnoreCase)
-    $enableOurs = $enableLines.Count -eq 1 -and (Get-IniValueAt $Doc $enableLines[0]).Trim() -eq $enableWritten
-
-    $restore = @()
-    if ($proxyOurs) {
-        $restore += [pscustomobject]@{ Key = 'ProxyLibrary'; Index = $proxyLines[0] }
-        if ($enableOurs) {
-            $restore += [pscustomobject]@{ Key = 'EnableProxyLibrary'; Index = $enableLines[0] }
-        } else {
-            $report += "EnableProxyLibrary is now $(Format-KeyLines $Doc $enableLines), not '$enableWritten'; left unchanged"
-        }
-    } else {
-        $report += "ProxyLibrary is now $(Format-KeyLines $Doc $proxyLines), not '$proxyWritten'; both keys left unchanged"
-    }
-
-    # Bottom-up, so that removing a line does not move the ones still to do.
-    foreach ($item in @($restore | Sort-Object Index -Descending)) {
-        $rec = $Reshade.keys.($item.Key)
-        if ($rec.present) {
-            $Doc.Lines[$item.Index].Text = $script:Latin1.GetString([Convert]::FromBase64String($rec.lineBase64))
-            $report += "line $($item.Index + 1): restored '$($rec.line)'"
-        } else {
-            Remove-IniLine $Doc $item.Index
-            $report += "line $($item.Index + 1): removed '$($item.Key)=$([string]$rec.written)' (it was not there before)"
-        }
-    }
-
-    if ($Reshade.sectionAdded -and $restore.Count -gt 0) {
-        $blocks = @(Get-IniSections $Doc 'PROXY')
-        if ($blocks.Count -eq 1 -and $blocks[0].End -eq $blocks[0].Header + 1) {
-            $header = $blocks[0].Header
-            Remove-IniLine $Doc $header
-            $report += "removed the empty [PROXY] section the install added"
-            if ($Reshade.blankLineAdded -and $header -gt 0 -and $header -le $Doc.Lines.Count -and
-                (Get-IniLineInfo $Doc.Lines[$header - 1].Text).Kind -eq 'blank') {
-                Remove-IniLine $Doc ($header - 1)
-            }
-        }
-    }
-    return $report
-}
-
-function Format-KeyLines($Doc, [int[]]$Indexes) {
-    if ($Indexes.Count -eq 0) { return '(missing)' }
-    return (($Indexes | ForEach-Object { "'$(Get-IniValueAt $Doc $_)'" }) -join ', ')
-}
-
 # ---------------------------------------------------------------------------
 # File writes
 
@@ -731,20 +539,6 @@ function Move-OverTarget([string]$Temp, [string]$Target) {
     } else {
         [System.IO.File]::Move($Temp, $Target)
     }
-}
-
-# Writes <target>.new, checks its hash, then renames it over the target.
-function Write-BytesViaTemp([string]$Target, [byte[]]$Bytes) {
-    $temp = "$Target.new"
-    if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force }
-    [System.IO.File]::WriteAllBytes($temp, $Bytes)
-    $expected = Get-Sha256OfBytes $Bytes
-    if ((Get-Sha256OfFile $temp) -ne $expected) {
-        Remove-Item -LiteralPath $temp -Force
-        throw "hash check of $temp failed"
-    }
-    Move-OverTarget $temp $Target
-    return $expected
 }
 
 function Copy-FileViaTemp([string]$Source, [string]$Target) {
@@ -784,7 +578,6 @@ function Get-GitBlobSha1([string]$Path) {
         $sha.Dispose()
     }
 }
-
 # ---------------------------------------------------------------------------
 # GPU architecture from the PCI device ID: a port of src/gpu_info.cpp, which
 # tools\test-dev-scripts.ps1 compares this table with. Device IDs from the
@@ -931,7 +724,7 @@ function Get-GpuAdapters([string[]]$DeviceIds) {
 }
 
 # ---------------------------------------------------------------------------
-# dlssg_for_sm86 (spec 10): exactly two files of commit 9621db5 of
+# dlssg_for_sm86: exactly two files of commit 9621db5 of
 # sdli1995/dlssg_for_sm86, the files of its tag 0.3.5. The GitHub contents
 # API lists both as plain git blobs at that commit (version.dll 30021920
 # bytes, not a Git LFS pointer; the repository has no .gitattributes), so
@@ -944,6 +737,8 @@ $script:SfgSpoofVersion = '0.3.5'
 $script:SfgSpoofRepository = 'sdli1995/dlssg_for_sm86'
 $script:SfgSpoofCommit = '9621db573e07ed54f50c15bbb585ed9a7bdfac28'
 $script:SfgSpoofNames = @('version.dll', 'dlssg_sm86.ini')
+# Where it writes its logs, next to the game's exe (or next to its own DLL).
+$script:SfgSpoofDataDirName = 'dlssg_sm86'
 # The folder under deps\ that fetch-deps.ps1 stages the files in.
 $script:SfgSpoofDirName = "dlssg_for_sm86-$($script:SfgSpoofVersion)"
 
@@ -1024,12 +819,9 @@ $script:SfgMfgRepository = 'dashdogy/MFG-Unlocker'
 # one of MFG-Unlocker's proxy names (it takes its exports from its file name),
 # in a folder where nothing binds it by name.
 $script:SfgMfgZipDll = 'MFGUnlocker.dll'
-$script:SfgMfgDirName = 'mfg'
-$script:SfgMfgFileName = 'version.dll'
-$script:SfgMfgRel = "$($script:SfgDataDirName)\$($script:SfgMfgDirName)\$($script:SfgMfgFileName)"
 # MFG-Unlocker's proxy names in 1.5.0 and its hotfix (source/native/proxy_exports.txt), and
 # the names of its earlier and split builds; a copy the user installed next
-# to acs.exe (or in an ASI loader's folder) has one of them.
+# to the game's exe (or in an ASI loader's folder) has one of them.
 $script:SfgMfgProxyNames = @('version.dll', 'dinput8.dll', 'winmm.dll', 'd3d9.dll', 'd3d10.dll', 'd3d11.dll', 'd3d12.dll', 'dxgi.dll',
     'dsound.dll', 'wininet.dll', 'winhttp.dll', 'binkw64.dll', 'bink2w64.dll', 'xinput1_1.dll', 'xinput1_2.dll', 'xinput1_3.dll',
     'xinput1_4.dll', 'xinput9_1_0.dll', 'xinputuap.dll')
@@ -1092,7 +884,7 @@ function Get-MfgLogStem([string]$ExePath) {
 }
 
 # MFG-Unlocker's own files for the game in $GameDir: its settings next to
-# acs.exe and its logs in $TempDir (default: this process's %TEMP%); existing
+# the game's exe and its logs in $TempDir (default: this process's %TEMP%); existing
 # or not.
 function Get-MfgOwnFiles([string]$GameDir, [string]$TempDir) {
     if (-not $TempDir) { $TempDir = [System.IO.Path]::GetTempPath() }
@@ -1113,8 +905,8 @@ function Test-MfgExport([string]$Path) {
 }
 
 # The copies of MFG-Unlocker the user installed for this game: a proxy name
-# next to acs.exe that exports MfgUnlockSingleModuleQuery, and the names of
-# its builds next to acs.exe and in the folders ASI loaders read (plugins,
+# next to the game's exe that exports MfgUnlockSingleModuleQuery, and the names of
+# its builds next to the game's exe and in the folders ASI loaders read (plugins,
 # scripts, asi). Ours in <game>\sotf-dlssg\mfg is not one of them.
 function Find-UserMfgCopies([string]$GameDir) {
     $found = @()
@@ -1132,7 +924,7 @@ function Find-UserMfgCopies([string]$GameDir) {
 }
 
 # ---------------------------------------------------------------------------
-# The package's re-host guard (spec 13): make-test-package.ps1 refuses a
+# The package's re-host guard: make-package.ps1 refuses a
 # package with any of these. $Rel is a path in the package; its only
 # binaries are this project's own, files\sotf-dlssg.dll and the driver-profile
 # helper files\sotf-dlssg\sotf-dlssg-drs.exe, and nothing of NVIDIA,
@@ -1168,7 +960,7 @@ function Test-DrsHelperExe([string]$Path) {
 }
 
 # ---------------------------------------------------------------------------
-# Elevation for the test package's install.ps1 and uninstall.ps1: a game under
+# Elevation for the package's install.ps1 and uninstall.ps1: a game under
 # C:\Program Files (x86) can be changed only with administrator rights.
 
 # True when this account may create files in $Dir: a probe file is created
@@ -1226,7 +1018,7 @@ function Get-ForwardArguments($Bound, [hashtable]$Set) {
 # the C# shim below, owned by the console window so that it opens in front);
 # when that cannot be shown, WinForms' FolderBrowserDialog.
 
-$script:SfgFolderPickerTitle = 'sotf-dlssg: choose the Assetto Corsa folder (the one with acs.exe)'
+$script:SfgFolderPickerTitle = "sotf-dlssg: choose the $($script:SfgGameName) folder (the one with $($script:SfgGameExe))"
 
 $script:SfgFolderPickerShim = @'
 using System;
@@ -1364,18 +1156,19 @@ function Test-InteractiveSession {
     }
 }
 
-# Asks for the game folder until one with acs.exe is chosen: & $Pick $Title
+# Asks for the game folder until the right one is chosen: & $Pick $Title
 # $Initial shows the picker and gives the chosen path or $null (Cancel), &
-# $Warn $Text says that a folder has no acs.exe. $Initial is preselected
+# $Warn $Text says what is wrong with a folder. $Initial is preselected
 # (the folder found through Steam, or a refused one). $null on Cancel.
 function Select-GameFolder([string]$Initial, [scriptblock]$Pick, [scriptblock]$Warn) {
     while ($true) {
         $picked = & $Pick $script:SfgFolderPickerTitle $Initial
         if (-not $picked) { return $null }
         $picked = [string]$picked
-        if (Test-Path -LiteralPath (Join-Path $picked $script:SfgGameExe) -PathType Leaf) { return $picked }
-        & $Warn ("$picked has no $($script:SfgGameExe), so it is not the Assetto Corsa folder. Choose the folder " +
-            "that holds $($script:SfgGameExe); for Steam that is usually ...\steamapps\common\assettocorsa.")
+        $problem = Get-GameFolderProblem $picked
+        if (-not $problem) { return $picked }
+        & $Warn ("$problem. Choose the folder that holds $($script:SfgGameExe); for Steam that is usually " +
+            "...\steamapps\common\$($script:SfgSteamFolder).")
         $Initial = $picked
     }
 }
@@ -1406,7 +1199,7 @@ function Show-FolderPicker([string]$Title, [string]$Initial) {
     }
 }
 
-# The real warning for a folder without acs.exe: a message box.
+# The real warning for a wrong folder: a message box.
 function Show-FolderWarning([string]$Text) {
     try {
         Add-Type -AssemblyName System.Windows.Forms
@@ -1443,14 +1236,14 @@ function Invoke-ElevatedScript([string]$Script, [string[]]$Arguments, [switch]$W
 }
 
 # ---------------------------------------------------------------------------
-# NVIDIA Smooth Motion (GitHub issue 10): the driver's own frame generation
+# NVIDIA Smooth Motion: the driver's own frame generation
 # (RTX 40 and 50) takes over the game's window, even while the NVIDIA App
 # shows it off, and DLSS-G cannot run on top of it. The package install turns
-# it off for Assetto Corsa only with the driver-profile helper
+# it off for this game only with the driver-profile helper
 # sotf-dlssg-drs.exe, which it puts into <game>\sotf-dlssg as one of the tools:
 # "Smooth Motion - Enabled APIs" (0xB0CC0875) loses its DX11 bit in the
-# driver profile that holds acs.exe (src/smooth_motion.h). The manifest
-# records the change (driverProfile, schema 7), and dev-uninstall.ps1 puts
+# driver profile that holds the game's exe (src/smooth_motion.h). The manifest
+# records the change (driverProfile), and dev-uninstall.ps1 puts
 # the old state back while the profile still holds the value written.
 
 $script:SfgSmoothMotionSettingId = '0xB0CC0875'
@@ -1519,8 +1312,8 @@ function Invoke-DrsHelper([string]$Helper, [string[]]$Arguments, [string]$WorkDi
 # Starts $FileName with $Arguments (command-line text) elevated, hidden:
 # Windows shows its UAC prompt. [Diagnostics.Process]::Start, because
 # Start-Process -Verb RunAs in Windows PowerShell 5.1 throws an
-# InvalidOperationException without the Windows error for a declined prompt
-# (review finding A-4); this throws a MethodInvocationException around the
+# InvalidOperationException without the Windows error for a declined prompt;
+# this throws a MethodInvocationException around the
 # Win32Exception with NativeErrorCode 1223 (ERROR_CANCELLED), which
 # Get-DrsStartFailure finds. -DeclineUac, for tests only: throws that same
 # exception through a .NET call, without asking Windows.
@@ -1540,14 +1333,14 @@ function Start-DrsElevatedProcess([string]$FileName, [string]$Arguments, [switch
 # Removes the mark of the web (the Zone.Identifier stream that a file from a
 # downloaded zip carries, and that a copy keeps) from the driver-profile
 # helper, which runs elevated: with it Windows shows SmartScreen before the
-# UAC prompt (review finding A-2). The file's bytes stay as they are.
+# UAC prompt. The file's bytes stay as they are.
 function Unblock-DrsHelper([string]$Path) {
     if (Test-Path -LiteralPath $Path -PathType Leaf) { Unblock-File -LiteralPath $Path }
 }
 
 # $Text, which announces the Windows prompt for administrator rights, or ''
 # when this PowerShell has them already and the helper runs without a
-# prompt (review finding A-5). The caller passes Test-IsAdministrator.
+# prompt. The caller passes Test-IsAdministrator.
 function Get-UacNote([bool]$IsAdministrator, [string]$Text) {
     if ($IsAdministrator) { return '' }
     return $Text
@@ -1623,4 +1416,115 @@ function Get-SmoothMotionManualRestore($Record) {
     }
     return "in NVIDIA Profile Inspector, open the profile `"$($Record.profile)`", find `"Smooth Motion - Enabled APIs`" " +
         "($($script:SfgSmoothMotionSettingId)) and $what, then click Apply changes"
+}
+
+# Asks a yes/no question in the console: $true for Enter, "y", "yes" and the
+# Russian "d" and "da" (in Cyrillic); $false for anything else. & $Read
+# $Prompt gives the answer (Read-Host by default; the tests pass their own).
+function Read-Confirmation([string]$Question, [scriptblock]$Read = { param($Prompt) Read-Host $Prompt }) {
+    $answer = "$(& $Read "$Question [Y/n]")".Trim().ToLowerInvariant()
+    $yes = @('', 'y', 'yes', [string][char]0x0434, ([string][char]0x0434 + [char]0x0430))
+    return $yes -contains $answer
+}
+
+# True when the console can take an answer.
+function Test-ConsoleInput {
+    if (-not [Environment]::UserInteractive) { return $false }
+    try { if ([Console]::IsInputRedirected) { return $false } } catch { return $false }
+    return @([Environment]::GetCommandLineArgs() | Where-Object { $_ -ieq '-NonInteractive' }).Count -eq 0
+}
+
+# The last line of a script that was started by a double click: the window
+# stays open until Enter. Never with redirected input.
+function Wait-BeforeClose([bool]$NoPause) {
+    if ($NoPause) { return }
+    try { if ([Console]::IsInputRedirected) { return } } catch { return }
+    try { [void](Read-Host 'Press Enter to exit') } catch { }
+}
+
+# ---------------------------------------------------------------------------
+# Privacy: what the log collector lets into its zip. The game's Player.log and
+# its settings file hold server names, Steam IDs, chat and folder names, so
+# only what these functions recognise is taken from them, and every other text
+# goes through Protect-Text.
+
+# $Text without the Windows user name, the computer's name, Steam IDs
+# (and other 17 to 19 digit IDs, such as lobbies), network addresses with a
+# port, and e-mail addresses.
+function Protect-Text([string]$Text) {
+    if (-not $Text) { return $Text }
+    # C:\Users\<name>, C:/Users/<name> and the JSON form C:\\Users\\<name>.
+    $Text = [regex]::Replace($Text, '(?i)[a-z]:(\\\\|\\|/)users\1[^\\/:*?"<>|\r\n]+', '%USERPROFILE%')
+    $computer = [Environment]::MachineName
+    if ($computer -and $computer.Length -ge 3) {
+        $Text = [regex]::Replace($Text, '(?i)(?<![\w-])' + [regex]::Escape($computer) + '(?![\w-])', '<computer>')
+    }
+    $user = [Environment]::UserName
+    if ($user -and $user.Length -ge 3) {
+        $Text = [regex]::Replace($Text, '(?i)(?<![\w-])' + [regex]::Escape($user) + '(?![\w-])', '<user>')
+    }
+    $Text = [regex]::Replace($Text, '(?<!\w)\d{17,19}(?!\w)', '<id>')
+    $Text = [regex]::Replace($Text, '(?i)STEAM_\d:\d:\d+|\[U:\d:\d+\]', '<id>')
+    $Text = [regex]::Replace($Text, '(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}:\d{2,5}(?!\d)', '<address>')
+    return [regex]::Replace($Text, '[\w.+-]+@[\w-]+(?:\.[\w-]+)+', '<e-mail>')
+}
+
+# The lines of Player.log that describe the graphics: Unity's version, the GPU
+# and its driver, the window, and Direct3D errors and native stack frames. Each
+# pattern starts at the beginning of the line and names all that is taken, so
+# the rest of the line, and every other line, is left out.
+$script:SfgPlayerLogPatterns = @(
+    '^Initialize engine version: [\w.]+',
+    '^GfxDevice: creating device client; threaded=\d+; jobified=\d+',
+    '^\s*(?:Direct3D:|Version:\s+Direct3D [\w.]+ \[level [\d.]+\])',
+    '^\s*Renderer: [\w ()/.+-]+ \(ID=0x[0-9A-Fa-f]+\)',
+    '^\s*(?:Vendor:\s+[\w ,.()-]{1,40}|VRAM:\s+\d+ MB|Driver:\s+[\d.]+)',
+    '^Version : \d+',
+    '^OperatingSystem : Windows [\w .()]{1,60}',
+    '^SystemMemorySize : \d+',
+    '^Graphics(?:DeviceID|DeviceVendorID|MemorySize|ShaderLevel|MultiThreaded) : \w+',
+    '^Graphics(?:DeviceName|DeviceType|DeviceVendor|DeviceVersion) : [\w ()/.+\[\]-]{1,80}',
+    '^HdrDisplaySupportFlags : [\w ,]{1,80}',
+    '^Screen\.(?:fullScreen|fullScreenMode) : \w+',
+    '^New resolution is \d+ x \d+(?: \(\d+:\d+\))?',
+    '^Setting resolution to \d+ x \d+ \(\w+\)',
+    '^DynamicResolutionScaler is \w+',
+    '^Fps Limiter set to -?\d+',
+    '^(?i:d3d11|d3d12|dxgi): [\w ,.=:()\[\]-]{1,200}',
+    '^(?i:Crash!!!|========== OUTPUTTING STACK TRACE ==================)',
+    '^0x[0-9A-Fa-f]{16} \([\w.-]{1,60}\)'
+)
+
+# What those patterns find in $Line, or $null.
+function Select-PlayerLogText([string]$Line) {
+    foreach ($p in $script:SfgPlayerLogPatterns) {
+        $m = [regex]::Match($Line, $p)
+        if ($m.Success) { return Protect-Text $m.Value.Trim() }
+    }
+    return $null
+}
+
+# The graphics settings in the text of SonsGameSettings.cfg (a JSON list of
+# {Name, SettingType, <kind>Value}), as "Name = value": only the names
+# Graphics.*, Display.* and Camera.FovOffset. A text value that is not a plain
+# word such as "Quality" is left out.
+function Get-GraphicsSettings([string]$Json) {
+    $lines = @()
+    # The parser's own message quotes the text, so it is not passed on.
+    try { $settings = @(($Json | ConvertFrom-Json)._settings) } catch { throw 'the settings file is not the JSON this expects' }
+    foreach ($s in $settings) {
+        if (-not $s -or -not $s.PSObject.Properties['Name']) { continue }
+        $name = [string]$s.Name
+        if ($name -cnotmatch '^(?:(?:Graphics|Display)\.[A-Za-z]{1,40}|Camera\.FovOffset)$') { continue }
+        $value = '(default)'
+        foreach ($p in $s.PSObject.Properties) {
+            if ($p.Name -eq 'StringValue') {
+                $value = if ([string]$p.Value -cmatch '^[A-Za-z0-9 .+-]{1,30}$') { [string]$p.Value } else { '(left out)' }
+            } elseif (@('IntValue', 'FloatValue', 'BoolValue') -contains $p.Name -and $p.Value -isnot [string]) {
+                $value = [Convert]::ToString($p.Value, [Globalization.CultureInfo]::InvariantCulture)
+            }
+        }
+        $lines += "$name = $value"
+    }
+    return $lines
 }

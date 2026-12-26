@@ -1,173 +1,79 @@
 <#
 .SYNOPSIS
-  Developer install of sotf-dlssg.dll for the in-game milestone tests.
+  Installs the bridge and its files into a Sons Of The Forest folder.
 
 .DESCRIPTION
-  A stand-in for the real installer (spec section 12) until it exists. It
-  installs the bridge in one of two modes:
-    - ReShade: ReShade is <game>\dxgi.dll and loads the bridge,
-      <game>\sotf-dlssg.dll, as its [PROXY] ProxyLibrary;
-    - Standalone: no ReShade; the bridge itself is <game>\dxgi.dll.
-  -Mode Auto (the default) picks ReShade mode when <game>\dxgi.dll is ReShade
-  (version resource ProductName "ReShade"), and Standalone mode when there is
-  no dxgi.dll or it is the bridge a previous standalone install recorded. Any
-  other dxgi.dll is refused in every mode, even with -Force. A mode other than
-  the one recorded by a previous install is refused until dev-uninstall.ps1
-  has undone that install.
+  The part of the installer that changes the game folder: the package's
+  install.ps1 finds the game, downloads and checks the third-party files, and
+  then runs this script. A developer can run it directly on a local build.
 
-  In both modes it:
-    - refuses to run while acs.exe is running;
-    - requires the six Streamline DLLs in -StreamlineDir, each with a valid
-      Authenticode signature by NVIDIA Corporation;
-    - records the mode and the file hashes (and in ReShade mode the old
-      EnableProxyLibrary/ProxyLibrary lines) in
-      <game>\sotf-dlssg\install\dev-manifest.json before changing anything;
-    - copies the Streamline DLLs and the license files next to them into
-      <game>\sotf-dlssg\sl, then the dlssg_for_sm86 files given with
-      -SpoofInstall next to acs.exe, then the CSP Lua app (apps\lua\SotfDlssg,
-      which publishes the camera to the bridge) into <game>\apps\lua\SotfDlssg,
-      then the uninstaller and the log collector given with -Tools into
-      <game>\sotf-dlssg, then the bridge DLL, each file through a .new file, a
-      hash check and a rename (spec 12 order). A <game>\apps\lua\SotfDlssg that
-      no previous run of this script installed is refused in every mode, even
-      with -Force;
-    - records the dlssg_for_sm86 files: the ones it copied as installed, the
-      ones named with -SpoofFound as found (dev-uninstall.ps1 leaves those);
-    - writes <game>\sotf-dlssg\sotf-dlssg.ini with the defaults, the M3 keys,
-      fg_vram_headroom_mib=auto, fg_multiplier=2 and log_level=debug when it
-      does not exist, and names the M3 keys an existing one lacks (the
-      bridge then uses their defaults). In an existing one, a default
-      headroom block an earlier install wrote (its comment line, then
-      fg_vram_headroom_mib=512, or =0 from 2026-09-29) becomes today's
-      comment and fg_vram_headroom_mib=auto, every other byte and the line
-      endings kept ("updated the old default fg_vram_headroom_mib=512 to
-      auto"); a value without that comment is the user's and stays.
-  When Windows denies writing into the game folder (a game under Program
-  Files), it says to run it again from an elevated PowerShell.
+  It
+    - refuses while the game runs, a folder that is not the game's (or a
+      dedicated server's), and a dxgi.dll of another program (ReShade, for
+      example), which it never replaces;
+    - requires the six Streamline DLLs, each signed by NVIDIA Corporation;
+    - writes the record of the install, <game>\sotf-dlssg\install\manifest.json,
+      before it changes anything else;
+    - copies each file through a .new file, a hash check and a rename, in this
+      order: Streamline (sotf-dlssg\sl), dlssg_for_sm86 and MFG-Unlocker (the
+      folders named in dev-common.ps1), the uninstaller and the log collector
+      (-Tools), the default settings, and last the bridge itself, dxgi.dll;
+    - undoes everything when one step fails.
 
-  ReShade mode also:
-    - requires ReShade's ReShade.ini;
-    - resolves ReShade's base path like ReShade 6.8.0 ([INSTALL] BasePath in
-      <game>\ReShade.ini, else RESHADE_BASE_PATH_OVERRIDE, else the game
-      folder) and edits <base>\ReShade.ini;
-    - refuses when [PROXY] ProxyLibrary names another DLL;
-    - copies the bridge DLL to <game>\sotf-dlssg.dll;
-    - sets EnableProxyLibrary=1 and ProxyLibrary in place (adding them under
-      [PROXY] only when missing), keeping every other byte of ReShade.ini.
-  Standalone mode copies the bridge DLL to <game>\dxgi.dll and touches no
-  ReShade.ini.
+  Run again, it is an upgrade: files are replaced, and files that an earlier
+  install put there and this one no longer has are removed. A file in
+  <game>\sotf-dlssg that somebody changed since is replaced too, and a copy of
+  it is kept in sotf-dlssg\install\backup. sotf-dlssg.ini is never changed, and
+  a changed dlssg_sm86.ini stays as well.
 
-  Running it again is an upgrade: the files are replaced, and the values
-  recorded by the first run stay the ones dev-uninstall.ps1 restores. A file
-  being replaced is copied to <game>\sotf-dlssg\install\backup first, so that
-  a failed upgrade puts it back; after a successful upgrade the copy is
-  deleted when it was the version recorded in the manifest. A file whose hash
-  matches neither that version nor the new one was changed outside this
-  script (or is not in the manifest): it is replaced only with -Force or
-  -AutoUpgrade, and its copy is kept. Files in sotf-dlssg\sl,
-  apps\lua\SotfDlssg and (with -Tools) the tools in sotf-dlssg that an earlier
-  run installed and this one no longer ships are removed, each only while
-  it is the version installed (with -Force or -AutoUpgrade also when it was
-  changed; its copy is kept).
+  Outside <game>\sotf-dlssg it writes dxgi.dll and nothing else (and the two
+  dlssg_for_sm86 files when dev-common.ps1 puts them next to the exe).
 
 .PARAMETER GameDir
-  The Assetto Corsa folder (the one with acs.exe). Default: found through
-  Steam's libraryfolders.vdf.
+  The game folder (the one with SonsOfTheForest.exe). Default: found through
+  Steam.
 
 .PARAMETER Dll
-  The bridge DLL to install. Default: build\Release\sotf-dlssg.dll in the
-  work tree this script belongs to.
+  The bridge. Default: build\Release\sotf-dlssg.dll of this work tree.
 
 .PARAMETER StreamlineDir
-  The folder with the Streamline runtime DLLs and their license files.
-  Default: deps\streamline-2.14.1\bin\x64 in the work tree this script
-  belongs to, staged by tools\fetch-deps.ps1.
-
-.PARAMETER LuaApp
-  The CSP Lua app folder to install as <game>\apps\lua\SotfDlssg. Default:
-  apps\lua\SotfDlssg next to the tools folder this script is in (the
-  repository's, or the test package's).
-
-.PARAMETER Mode
-  Auto (default), ReShade or Standalone; see the description.
+  The folder with the Streamline DLLs and their license files. Default:
+  deps\streamline-2.14.1\bin\x64 of this work tree (tools\fetch-deps.ps1).
 
 .PARAMETER SpoofInstall
-  dlssg_for_sm86 files (version.dll, dlssg_sm86.ini) to install next to
-  acs.exe, already checked against their pins: the test package's
-  install.ps1 passes the ones scripts\fetch-deps.ps1 staged. Default: none.
+  dlssg_for_sm86's files (version.dll, dlssg_sm86.ini), already checked.
 
-.PARAMETER SpoofFound
-  Names of dlssg_for_sm86 files that are already next to acs.exe as the
-  pinned version. They are left as they are and recorded as found, so that
-  dev-uninstall.ps1 leaves them; a file that an earlier run installed and
-  that is unchanged stays recorded as installed.
+.PARAMETER SpoofRemove
+  Removes the dlssg_for_sm86 files that an earlier install put there.
 
 .PARAMETER MfgInstall
-  MFG-Unlocker's MFGUnlocker.dll, already checked against its pin: the test
-  package's install.ps1 passes the one scripts\fetch-deps.ps1 staged on a PC
-  whose NVIDIA GPUs are all RTX 40. It goes into <game>\sotf-dlssg\mfg\version.dll
-  after the Streamline files, through .new, a hash check and a rename, and is
-  recorded in the manifest (mfgUnlocker). A file there that the manifest
-  does not record as installed with its current hash is refused, also with
-  -Force or -AutoUpgrade. An existing sotf-dlssg.ini without mfg_unlocker gets
-  "mfg_unlocker=1" with its comment at the end of [bridge]; every other byte
-  stays.
+  MFG-Unlocker's DLL, already checked.
 
 .PARAMETER MfgRemove
-  Removes the MFG-Unlocker copy an earlier run installed (only while it is
-  the file installed; a changed one stays with a warning) and its record.
-  The manifest's mfgUnlockerUsed stays true, so that dev-uninstall.ps1
-  -RemoveData still deletes the files that copy wrote.
+  Removes the MFG-Unlocker that an earlier install put there.
 
 .PARAMETER Tools
-  A folder whose files go into <game>\sotf-dlssg as they are: the test
-  package's files\sotf-dlssg, which its install.ps1 passes, with uninstall.bat
-  and collect-logs.bat and, in scripts\, the scripts they run, so that the
-  unpacked package is not needed after the install. Only .bat files at its
-  top, the driver-profile helper sotf-dlssg-drs.exe (which the uninstaller
-  runs to restore NVIDIA Smooth Motion) and files in its scripts folder are
-  allowed, and it must hold
-  uninstall.bat and scripts\uninstall.ps1, dev-uninstall.ps1 and
-  dev-common.ps1. They are recorded in the manifest (tools) before they are
-  written and rolled back like every other file; tools an earlier run
-  installed that this folder no longer holds are removed. Without -Tools,
-  the tools an earlier run recorded stay as they are.
+  The folder whose files go into <game>\sotf-dlssg: the package's
+  files\sotf-dlssg (uninstall.bat, collect-logs.bat, the driver-profile helper
+  and scripts\). Without it, tools an earlier install put there stay.
 
-.PARAMETER Force
-  Replace installed files that were changed outside this script.
-
-.PARAMETER AutoUpgrade
-  What the test package's install.ps1 passes, so that an upgrade never
-  stops for files that are ours: like -Force, and a mode other than the one
-  the manifest records is not refused but switched to in the same run. From
-  ReShade mode, the [PROXY] keys of the ReShade.ini the first install edited
-  go back to their recorded values and the old <game>\sotf-dlssg.dll is
-  removed (each only while it is still ours) before the bridge becomes
-  <game>\dxgi.dll; from standalone mode (ReShade has replaced the bridge's
-  dxgi.dll) the ReShade-mode files are installed as on a first install. The
-  Streamline files, the Lua app and the dlssg_for_sm86 records carry over.
-  A foreign dxgi.dll or apps\lua\SotfDlssg is still refused.
+.PARAMETER DefaultConfig
+  The settings file that a first install puts into <game>\sotf-dlssg. Default:
+  package\sotf-dlssg.ini next to this script, or sotf-dlssg.ini in ..\files.
 
 .EXAMPLE
-  powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev-install.ps1
-
-.EXAMPLE
-  powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev-install.ps1 -Mode Standalone
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev-install.ps1 -GameDir D:\test\game
 #>
 param(
     [string]$GameDir,
     [string]$Dll,
     [string]$StreamlineDir,
-    [string]$LuaApp,
-    [ValidateSet('Auto', 'ReShade', 'Standalone')]
-    [string]$Mode = 'Auto',
     [string[]]$SpoofInstall = @(),
-    [string[]]$SpoofFound = @(),
-    [string]$Tools,
+    [switch]$SpoofRemove,
     [string]$MfgInstall,
     [switch]$MfgRemove,
-    [switch]$Force,
-    [switch]$AutoUpgrade
+    [string]$Tools,
+    [string]$DefaultConfig
 )
 
 $ErrorActionPreference = 'Stop'
@@ -177,212 +83,8 @@ Set-StrictMode -Version 2.0
 function Say([string]$Message) { Write-Host "dev-install: $Message" }
 function Step([string]$Message) { Write-Host "  $Message" }
 
-function Get-RawLineBase64([string]$RawText) { return [Convert]::ToBase64String($script:Latin1.GetBytes($RawText)) }
-
-# Sets both [PROXY] keys in $Doc. Returns what was there before and what was
-# changed, or refuses when the file is ambiguous.
-function Set-ProxyKeys($Doc, [System.Collections.Specialized.OrderedDictionary]$Values) {
-    $blocks = @(Get-IniSections $Doc 'PROXY')
-    if ($blocks.Count -gt 1) {
-        Stop-Refused "ReShade.ini has $($blocks.Count) [PROXY] sections. Merge them into one first."
-    }
-    $record = [ordered]@{ sectionAdded = $false; blankLineAdded = $false; keys = [ordered]@{} }
-    $actions = @()
-    $missing = @()
-    foreach ($key in $Values.Keys) {
-        $lines = @()
-        if ($blocks.Count -eq 1) { $lines = @(Find-IniKeyLines $Doc $blocks[0] $key) }
-        if ($lines.Count -gt 1) {
-            Stop-Refused "ReShade.ini has $($lines.Count) $key lines under [PROXY]. Keep one first."
-        }
-        if ($lines.Count -eq 1) {
-            $index = $lines[0]
-            $oldRaw = $Doc.Lines[$index].Text
-            $record.keys[$key] = [ordered]@{
-                present    = $true
-                value      = Get-IniValueAt $Doc $index
-                line       = ConvertFrom-RawText $oldRaw
-                lineBase64 = Get-RawLineBase64 $oldRaw
-                written    = $Values[$key]
-            }
-            $newRaw = ConvertTo-RawText "$key=$($Values[$key])"
-            if ($oldRaw -cne $newRaw) {
-                $Doc.Lines[$index].Text = $newRaw
-                $actions += "line $($index + 1): '$(ConvertFrom-RawText $oldRaw)' -> '$key=$($Values[$key])'"
-            } else {
-                $actions += "line $($index + 1): '$key=$($Values[$key])' already set"
-            }
-        } else {
-            $record.keys[$key] = [ordered]@{ present = $false; value = $null; line = $null; lineBase64 = $null; written = $Values[$key] }
-            $missing += $key
-        }
-    }
-    if ($missing.Count -gt 0) {
-        $texts = @($missing | ForEach-Object { ConvertTo-RawText "$_=$($Values[$_])" })
-        if ($blocks.Count -eq 1) {
-            $at = $blocks[0].Header
-            for ($i = $blocks[0].Header + 1; $i -lt $blocks[0].End; $i++) {
-                if ((Get-IniLineInfo $Doc.Lines[$i].Text).Kind -ne 'blank') { $at = $i }
-            }
-            Add-IniLines $Doc ($at + 1) $texts
-            foreach ($key in $missing) { $actions += "added '$key=$($Values[$key])' under [PROXY]" }
-        } else {
-            $block = @()
-            if ($Doc.Lines.Count -gt 0 -and (Get-IniLineInfo $Doc.Lines[$Doc.Lines.Count - 1].Text).Kind -ne 'blank') {
-                $block += ''
-                $record.blankLineAdded = $true
-            }
-            $block += '[PROXY]'
-            $block += $texts
-            Add-IniLines $Doc $Doc.Lines.Count $block
-            $record.sectionAdded = $true
-            $actions += "added a [PROXY] section at the end with $(($missing | ForEach-Object { "$_=$($Values[$_])" }) -join ' and ')"
-        }
-    }
-    return [pscustomobject]@{ Record = $record; Actions = $actions }
-}
-
-function Get-DefaultConfigText {
-    $lines = @(
-        '; sotf-dlssg settings. Written by tools\dev-install.ps1; edit freely.',
-        '[bridge]',
-        'enabled=1',
-        'start_with_fg=1',
-        'hotkey=ctrl+f10',
-        '; max_frame_latency=1..16 overrides the value CSP sets; unset by default.',
-        'log_level=debug',
-        '; Frame generation (M3). When Streamline says this GPU cannot run DLSS-G (an RTX 30',
-        '; without the dlssg_for_sm86 files), 0 lets the game run without the bridge;',
-        '; 1 keeps the bridge presenting without frame generation.',
-        'proxy_without_fg=0',
-        '; 1 sets the DLSS-G tags and constants every frame even while DLSS-G is',
-        '; unsupported or off (a test switch).',
-        'tag_without_fg=0',
-        $script:SfgHeadroomComment,
-        'fg_vram_headroom_mib=auto',
-        '; Frame generation multiplier: 2, 3 or 4 (3 and 4 need a GPU and driver that allow them;',
-        '; the settings window has the same buttons).',
-        'fg_multiplier=2',
-        '; Camera checks for frame generation: 1 takes the other side of the CSP camera',
-        '; as the screen''s right (mirrors the reprojection).',
-        'camera_flip_handedness=0',
-        '; 1 negates only the right vector DLSS-G receives; the matrices stay.',
-        'camera_negate_side=0',
-        $script:SfgMfgComment[0],
-        $script:SfgMfgComment[1],
-        'mfg_unlocker=1'
-    )
-    return ($lines -join "`r`n") + "`r`n"
-}
-
-# mfg_unlocker: its comment in the ini the install writes, and in an existing
-# one that gets the key when MFG-Unlocker is installed.
-$script:SfgMfgComment = @(
-    '; MFG-Unlocker (unofficial, 3X/4X on RTX 40; the installer puts it into sotf-dlssg\mfg on such a PC):',
-    '; 1 loads it, 0 keeps NVIDIA''s 2X there.')
-
-# The ini's bytes with "mfg_unlocker=1" and its comment at the end of
-# [bridge] when no [bridge] block has the key, in the file's line endings;
-# $null when nothing is to change (the key is there, or no [bridge]).
-function Add-MfgUnlockerKey([byte[]]$Bytes) {
-    $doc = ConvertFrom-IniBytes $Bytes
-    $blocks = @(Get-IniSections $doc 'bridge')
-    if ($blocks.Count -eq 0) { return $null }
-    foreach ($b in $blocks) { if (@(Find-IniKeyLines $doc $b 'mfg_unlocker').Count -gt 0) { return $null } }
-    $block = $blocks[$blocks.Count - 1]
-    $at = $block.Header
-    for ($i = $block.Header + 1; $i -lt $block.End; $i++) {
-        if ((Get-IniLineInfo $doc.Lines[$i].Text).Kind -ne 'blank') { $at = $i }
-    }
-    Add-IniLines $doc ($at + 1) (@($script:SfgMfgComment | ForEach-Object { ConvertTo-RawText $_ }) + 'mfg_unlocker=1')
-    return , (ConvertTo-IniBytes $doc)
-}
-
-# The sotf-dlssg.ini keys M3 added; an existing ini without them gets the
-# bridge's defaults for them.
-$script:SfgM3ConfigKeys = @('proxy_without_fg', 'tag_without_fg', 'fg_vram_headroom_mib', 'camera_flip_handedness',
-    'camera_negate_side')
-
-# fg_vram_headroom_mib: the comment of today's default, and the default
-# blocks earlier installs wrote (comment line, then the key line). An
-# upgrade that keeps an ini replaces such a block, exactly as written, with
-# today's; any other value, or one without its comment, is the user's.
-$script:SfgHeadroomComment = '; Video memory kept free on top of the DLSS-G estimate: auto adapts to the GPU, or a number of MiB.'
-$script:SfgOldHeadroomDefaults = @(
-    # The first installs; 512 kept DLSS-G off on the 4 GB laptop.
-    [pscustomobject]@{ Comment = '; Video memory (MiB) that must stay free in the budget before DLSS-G is turned on.'; Value = '512' },
-    # From 2026-09-29 until auto existed.
-    [pscustomobject]@{ Comment = '; Extra video memory (MiB) that must stay free on top of the DLSS-G estimate before it is turned on (0 = only the estimate).'; Value = '0' }
-)
-
-# The ini's bytes with every old default headroom block replaced by today's;
-# the line endings and every other byte stay. Returns the new bytes (the
-# same array when nothing matched) and one action per replaced block.
-function Update-OldHeadroomDefault([byte[]]$Bytes) {
-    $text = $script:Latin1.GetString($Bytes)
-    $actions = @()
-    foreach ($old in $script:SfgOldHeadroomDefaults) {
-        # A whole comment line, its line ending, a whole key line.
-        $pattern = '(?<=^|\n)' + [regex]::Escape($old.Comment) + '(\r?\n)fg_vram_headroom_mib=' +
-            [regex]::Escape($old.Value) + '(?=\r?\n|$)'
-        $re = New-Object System.Text.RegularExpressions.Regex($pattern)
-        if (-not $re.IsMatch($text)) { continue }
-        $replacement = (ConvertTo-RawText $script:SfgHeadroomComment).Replace('$', '$$') + '$1fg_vram_headroom_mib=auto'
-        $text = $re.Replace($text, $replacement)
-        $actions += "updated the old default fg_vram_headroom_mib=$($old.Value) to auto"
-    }
-    if ($actions.Count -eq 0) { return [pscustomobject]@{ Bytes = $Bytes; Actions = $actions } }
-    return [pscustomobject]@{ Bytes = $script:Latin1.GetBytes($text); Actions = $actions }
-}
-
-# The CSP Lua app that publishes the camera (spec 6.6): installed as
-# <game>\apps\lua\SotfDlssg, like CSP's other Lua apps.
-$script:SfgLuaAppRelDir = 'apps\lua\SotfDlssg'
-
-# The app's files in $Dir; it must hold manifest.ini (CSP loads no app
-# without it) and SotfDlssg.lua.
-function Get-LuaAppSources([string]$Dir) {
-    if (-not $Dir -or -not (Test-Path -LiteralPath $Dir -PathType Container)) {
-        Stop-Refused "the CSP Lua app folder $Dir was not found. Pass -LuaApp <folder with manifest.ini and SotfDlssg.lua>."
-    }
-    foreach ($name in @('manifest.ini', 'SotfDlssg.lua')) {
-        if (-not (Test-Path -LiteralPath (Join-Path $Dir $name) -PathType Leaf)) {
-            Stop-Refused "the CSP Lua app in $Dir has no $name; it cannot be installed."
-        }
-    }
-    return @(Get-ChildItem -LiteralPath $Dir -File -Recurse | Sort-Object FullName | ForEach-Object { $_.FullName })
-}
-
-# The tool files in $Dir (see -Tools), each with the path it gets relative
-# to the game folder; refuses a folder with any other file, or without the
-# uninstaller.
-function Get-ToolSources([string]$Dir) {
-    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) {
-        Stop-Refused "the tools folder $Dir was not found. Pass -Tools <folder with uninstall.bat and scripts\>."
-    }
-    $root = Get-NormalizedPath (Resolve-Path -LiteralPath $Dir).ProviderPath
-    foreach ($need in @('uninstall.bat', 'scripts\uninstall.ps1', 'scripts\dev-uninstall.ps1', 'scripts\dev-common.ps1')) {
-        if (-not (Test-Path -LiteralPath (Join-Path $root $need) -PathType Leaf)) {
-            Stop-Refused "the tools folder $root has no $need; the uninstaller in the game folder would not work."
-        }
-    }
-    $sources = @()
-    foreach ($f in @(Get-ChildItem -LiteralPath $root -File -Recurse -Force | Sort-Object FullName)) {
-        $rel = "$($script:SfgDataDirName)\$($f.FullName.Substring($root.Length + 1))"
-        if (-not (Test-ToolRelPath $rel)) {
-            Stop-Refused "the tools folder $root holds $($f.FullName), which is neither a .bat file or $($script:SfgDrsHelperName) at its top nor a file in its scripts folder."
-        }
-        $sources += [pscustomobject]@{ Source = $f.FullName; Rel = $rel }
-    }
-    return [pscustomobject]@{ Dir = $root; Files = $sources }
-}
-
-function Write-Manifest([string]$Path, $Manifest) {
-    Write-Utf8NoBom $Path ($Manifest | ConvertTo-Json -Depth 8)
-}
-
-# The Streamline files to install from $Dir: the six DLLs, which must carry
-# NVIDIA's signature, and the license files next to them.
+# The Streamline files in $Dir: the six DLLs, which must carry NVIDIA's
+# signature, and the license files next to them.
 function Get-StreamlineSources([string]$Dir) {
     $problems = @()
     $files = @()
@@ -394,27 +96,48 @@ function Get-StreamlineSources([string]$Dir) {
     }
     if ($problems.Count -gt 0) {
         Stop-Refused ("the Streamline files in $Dir cannot be installed: " + ($problems -join '; ') +
-            '. Stage them again with tools\fetch-deps.ps1.')
+            '. Get them again with fetch-deps.ps1.')
     }
-    $files += @(Get-ChildItem -LiteralPath $Dir -File -Filter '*license*' | Sort-Object Name | ForEach-Object { $_.FullName })
-    return $files
+    return $files + @(Get-ChildItem -LiteralPath $Dir -File -Filter '*license*' | Sort-Object Name | ForEach-Object { $_.FullName })
 }
 
-# How one file gets installed. $Recorded is the hash the manifest has for the
-# target ($null when it has none); a target that is neither that nor the new
-# file was changed outside this script.
-function New-FilePlan([string]$Source, [string]$Target, [string]$Rel, [string]$Recorded) {
-    $targetHash = $null
-    if (Test-Path -LiteralPath $Target -PathType Leaf) { $targetHash = Get-Sha256OfFile $Target }
+# The tool files in $Dir with their path in the game folder. Refuses a folder
+# with any other file, or without the uninstaller.
+function Get-ToolSources([string]$Dir) {
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { Stop-Refused "the tools folder $Dir was not found." }
+    $root = Get-NormalizedPath (Resolve-Path -LiteralPath $Dir).ProviderPath
+    foreach ($need in @('uninstall.bat', 'scripts\uninstall.ps1', 'scripts\dev-uninstall.ps1', 'scripts\dev-common.ps1')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $root $need) -PathType Leaf)) {
+            Stop-Refused "the tools folder $root has no $need; the uninstaller in the game folder would not work."
+        }
+    }
+    $sources = @()
+    foreach ($f in @(Get-ChildItem -LiteralPath $root -File -Recurse -Force | Sort-Object FullName)) {
+        $rel = "$($script:SfgDataDirName)\$($f.FullName.Substring($root.Length + 1))"
+        if (-not (Test-ToolRelPath $rel)) { Stop-Refused "the tools folder $root holds $($f.FullName), which is not one of the tools." }
+        $sources += [pscustomobject]@{ Source = $f.FullName; Rel = $rel }
+    }
+    return $sources
+}
+
+# How one file gets installed. $Recorded is the hash the last install recorded
+# for the target ($null for none). Changed: the target is there and is neither
+# that file nor the new one.
+function New-FilePlan([string]$Source, [string]$Rel, [string]$Part, $Recorded) {
+    $target = Join-Path $game $Rel
     $sourceHash = Get-Sha256OfFile $Source
+    $targetHash = $null
+    if (Test-Path -LiteralPath $target -PathType Leaf) { $targetHash = Get-Sha256OfFile $target }
+    $old = $Recorded[$Rel.ToLowerInvariant()]
     return [pscustomobject]@{
         Source     = $Source
-        Target     = $Target
+        Target     = $target
         Rel        = $Rel
+        Part       = $Part
         SourceHash = $sourceHash
         TargetHash = $targetHash
-        Recorded   = $Recorded
-        Foreign    = [bool]($targetHash -and $targetHash -ne $sourceHash -and $targetHash -ne $Recorded)
+        RecordHash = $sourceHash
+        Changed    = [bool]($targetHash -and $targetHash -ne $sourceHash -and $targetHash -ne $old)
     }
 }
 
@@ -425,26 +148,30 @@ function New-DirForInstall([string]$Dir) {
     $script:rollback += @{ Kind = 'dir'; Path = $Dir }
 }
 
-# Copies one planned file through .new, a hash check and a rename. A file
-# being replaced is backed up first for the rollback; returns that backup
-# when it can go after a successful run (the replaced file was ours).
-function Install-PlannedFile($Plan, [string]$BackupDir, [string]$Stamp) {
+# Copies $Path into the backup folder for the rollback, and returns the copy.
+function New-Backup([string]$Path, [string]$Hash) {
+    New-DirForInstall $backupDir
+    $backup = Join-Path $backupDir ('{0}.{1}' -f (Split-Path -Leaf $Path), $stamp)
+    for ($i = 2; Test-Path -LiteralPath $backup; $i++) { $backup = Join-Path $backupDir ('{0}.{1}-{2}' -f (Split-Path -Leaf $Path), $stamp, $i) }
+    Copy-Item -LiteralPath $Path -Destination $backup -Force
+    if ((Get-Sha256OfFile $backup) -ne $Hash) { throw "hash check of the backup $backup failed" }
+    $script:rollback += @{ Kind = 'restorefile'; Path = $Path; Backup = $backup }
+    return $backup
+}
+
+# Copies one planned file through .new, a hash check and a rename.
+function Install-PlannedFile($Plan) {
     if ($Plan.TargetHash -eq $Plan.SourceHash) {
-        Step "$($Plan.Target) is already this version"
-        return $null
+        Step "$($Plan.Rel) is already this version"
+        return
     }
     New-DirForInstall (Split-Path -Parent $Plan.Target)
-    $drop = $null
     if ($Plan.TargetHash) {
-        New-DirForInstall $BackupDir
-        $backup = Join-Path $BackupDir ('{0}.{1}' -f (Split-Path -Leaf $Plan.Target), $Stamp)
-        Copy-Item -LiteralPath $Plan.Target -Destination $backup -Force
-        if ((Get-Sha256OfFile $backup) -ne $Plan.TargetHash) { throw "hash check of the backup $backup failed" }
-        $script:rollback += @{ Kind = 'restorefile'; Path = $Plan.Target; Backup = $backup }
-        if ($Plan.Foreign) {
-            Step "note: $($Plan.Target) was changed outside this script; the replaced file is kept as $backup"
+        $backup = New-Backup $Plan.Target $Plan.TargetHash
+        if ($Plan.Changed) {
+            Step "note: $($Plan.Rel) was changed since the last install; a copy is kept as $backup"
         } else {
-            $drop = $backup
+            $script:dropBackups += $backup
         }
     } else {
         $script:rollback += @{ Kind = 'file'; Path = $Plan.Target }
@@ -452,642 +179,191 @@ function Install-PlannedFile($Plan, [string]$BackupDir, [string]$Stamp) {
     $script:tempFiles += "$($Plan.Target).new"
     [void](Copy-FileViaTemp $Plan.Source $Plan.Target)
     Step "copied $($Plan.Rel) (hash verified)"
-    return $drop
-}
-
-# A file an earlier run installed that this build no longer ships. $Dir is
-# the folder it must be in (the manifest names it relative to the game);
-# $Kind is the manifest part that records it (streamline, luaApp, tools).
-function New-ObsoletePlan([string]$Rel, [string]$Recorded, [string]$Dir, [string]$Kind = '') {
-    $path = Join-Path $game $Rel
-    $inside = (Get-NormalizedPath $path).StartsWith((Get-NormalizedPath $Dir) + '\', [System.StringComparison]::OrdinalIgnoreCase)
-    $hash = $null
-    if (Test-Path -LiteralPath $path -PathType Leaf) { $hash = Get-Sha256OfFile $path }
-    return [pscustomobject]@{ Rel = $Rel; Path = $path; Recorded = $Recorded; Hash = $hash; Inside = $inside; Kind = $Kind }
-}
-
-# Removes one obsolete file, backed up first for the rollback; returns that
-# backup when it can go after a successful run (the file was unchanged).
-function Remove-ObsoleteFile($Item, [string]$BackupDir, [string]$Stamp, [string]$Why = 'which this build no longer ships') {
-    New-DirForInstall $BackupDir
-    $backup = Join-Path $BackupDir ('{0}.{1}' -f (Split-Path -Leaf $Item.Path), $Stamp)
-    Copy-Item -LiteralPath $Item.Path -Destination $backup -Force
-    if ((Get-Sha256OfFile $backup) -ne $Item.Hash) { throw "hash check of the backup $backup failed" }
-    $script:rollback += @{ Kind = 'restorefile'; Path = $Item.Path; Backup = $backup }
-    Remove-Item -LiteralPath $Item.Path -Force
-    if ($Item.Hash -eq $Item.Recorded) {
-        Step "removed $($Item.Rel), $Why"
-        return $backup
-    }
-    Step "removed $($Item.Rel), $Why; it was changed since it was installed, and a copy is kept as $backup"
-    return $null
-}
-
-# The mode this run installs in, from -Mode, what <game>\dxgi.dll is and the
-# mode a previous install recorded. Refuses every combination that would
-# replace a dxgi.dll that is not ours, and one that mixes the two modes
-# unless -AllowModeChange; then From is the recorded mode.
-function Resolve-InstallMode([string]$Requested, [string]$Dxgi, [string]$RecordedMode, [string]$ManifestPath, [switch]$AllowModeChange) {
-    $kind = 'none'
-    $product = ''
-    if (Test-Path -LiteralPath $Dxgi -PathType Leaf) {
-        $product = Get-DxgiProductName $Dxgi
-        if ($product -eq 'ReShade') { $kind = 'reshade' }
-        elseif ($RecordedMode -eq 'standalone') { $kind = 'ours' }
-        else { $kind = 'foreign' }
-    }
-    if ($kind -eq 'foreign') {
-        Stop-Refused ("$Dxgi is not ReShade (version resource ProductName '$product') and was not installed by this " +
-            'script. Neither mode can be installed next to it: remove or rename it first if you no longer use it.')
-    }
-    $why = ''
-    $mode = $Requested.ToLowerInvariant()
-    if ($mode -eq 'auto') {
-        if ($kind -eq 'reshade') { $mode = 'reshade'; $why = "auto: $Dxgi is ReShade" }
-        elseif ($kind -eq 'ours') { $mode = 'standalone'; $why = "auto: $Dxgi is the bridge of the standalone install" }
-        else { $mode = 'standalone'; $why = 'auto: no dxgi.dll in the game folder' }
-    } elseif ($mode -eq 'standalone' -and $kind -eq 'reshade') {
-        Stop-Refused "$Dxgi is ReShade; standalone mode would replace it. Install with -Mode ReShade, or uninstall ReShade first."
-    } elseif ($mode -eq 'reshade' -and $kind -ne 'reshade') {
-        if ($kind -eq 'ours') {
-            Stop-Refused "$Dxgi is the bridge of a standalone install. Run tools\dev-uninstall.ps1 first, then install ReShade and run this again."
-        }
-        Stop-Refused "ReShade is not installed as $Dxgi. Install ReShade with add-on support for DirectX 10/11/12 into the game folder first, or install with -Mode Standalone."
-    } else {
-        $why = "-Mode $Requested"
-    }
-    $from = $null
-    if ($RecordedMode -and $RecordedMode -ne $mode) {
-        if (-not $AllowModeChange) {
-            Stop-Refused ("the existing developer install ($ManifestPath) is in $RecordedMode mode, but this run would " +
-                "install in $mode mode ($why). Run tools\dev-uninstall.ps1 first, then run this again.")
-        }
-        $from = $RecordedMode
-    }
-    return [pscustomobject]@{ Mode = $mode; Why = $why; From = $from }
 }
 
 $exitCode = 0
 $rollback = @()
+$dropBackups = @()
 $tempFiles = @()
-$iniCommitted = $false
 $game = $null
 try {
-    Say 'sotf-dlssg developer install'
-
-    $running = @(Get-RunningGame)
-    if ($running.Count -gt 0) {
-        Stop-Refused "$($script:SfgGameExe) is running (pid $(($running | ForEach-Object { $_.Id }) -join ', ')). Close Assetto Corsa first."
-    }
-
+    Assert-GameClosed
     $game = Resolve-GameDir $GameDir
     Step "game folder: $game"
 
     if (-not $Dll) { $Dll = Join-Path $PSScriptRoot "..\build\Release\$($script:SfgDllName)" }
     if (-not (Test-Path -LiteralPath $Dll -PathType Leaf)) {
-        Stop-Refused "bridge DLL not found: $Dll. Build it first: cmake --build build --config Release --target sotf-dlssg"
+        Stop-Refused "the bridge $Dll was not found. Build it first: cmake --build build --config Release --target sotf-dlssg"
     }
     $source = Get-NormalizedPath (Resolve-Path -LiteralPath $Dll).ProviderPath
     $dllProblems = @(Test-BridgeDll $source)
-    if ($dllProblems.Count -gt 0) {
-        Stop-Refused ("$source cannot be installed: " + ($dllProblems -join '; '))
-    }
-    $sourceHash = Get-Sha256OfFile $source
-    Step "bridge DLL: $source (SHA-256 $sourceHash)"
+    if ($dllProblems.Count -gt 0) { Stop-Refused ("$source cannot be installed: " + ($dllProblems -join '; ')) }
 
     if (-not $StreamlineDir) { $StreamlineDir = Join-Path $PSScriptRoot '..\deps\streamline-2.14.1\bin\x64' }
     if (-not (Test-Path -LiteralPath $StreamlineDir -PathType Container)) {
-        Stop-Refused "Streamline folder not found: $StreamlineDir. Stage it first: tools\fetch-deps.ps1"
+        Stop-Refused "the Streamline folder $StreamlineDir was not found. Get it first with fetch-deps.ps1."
     }
-    $slSourceDir = Get-NormalizedPath (Resolve-Path -LiteralPath $StreamlineDir).ProviderPath
-    $slSources = @(Get-StreamlineSources $slSourceDir)
-    Step "Streamline: $slSourceDir ($($script:SfgSlDlls.Count) DLLs signed by $($script:SfgSlSignerCn), $($slSources.Count - $script:SfgSlDlls.Count) license files)"
+    $slSources = @(Get-StreamlineSources (Get-NormalizedPath (Resolve-Path -LiteralPath $StreamlineDir).ProviderPath))
+    Step "Streamline: $($script:SfgSlDlls.Count) DLLs signed by $($script:SfgSlSignerCn)"
+    $toolSources = @()
+    if ($Tools) { $toolSources = @(Get-ToolSources $Tools) }
 
-    if (-not $LuaApp) { $LuaApp = Join-Path $PSScriptRoot '..\apps\lua\SotfDlssg' }
-    $luaSources = @(Get-LuaAppSources $LuaApp)
-    $luaSourceDir = Get-NormalizedPath (Resolve-Path -LiteralPath $LuaApp).ProviderPath
-    Step "CSP Lua app: $luaSourceDir ($($luaSources.Count) files)"
+    if (-not $DefaultConfig) { $DefaultConfig = Join-Path $PSScriptRoot "package\$($script:SfgConfigName)" }
+    if (-not (Test-Path -LiteralPath $DefaultConfig -PathType Leaf)) { Stop-Refused "the default settings file $DefaultConfig was not found." }
 
-    $toolSet = $null
-    if ($Tools) {
-        $toolSet = Get-ToolSources $Tools
-        Step "uninstaller and log collector: $($toolSet.Dir) ($($toolSet.Files.Count) files)"
-    }
+    $foreign = Get-ForeignDxgiProblem $game
+    if ($foreign) { Stop-Refused "$foreign. Nothing was changed." }
 
-    $dxgi = Join-Path $game 'dxgi.dll'
     $dataDir = Join-Path $game $script:SfgDataDirName
-    $installDir = Join-Path $dataDir 'install'
-    $manifestPath = Join-Path $installDir 'dev-manifest.json'
-    $config = Join-Path $dataDir 'sotf-dlssg.ini'
+    $manifestPath = Join-Path $game $script:SfgManifestRel
+    $installDir = Split-Path -Parent $manifestPath
+    $backupDir = Join-Path $installDir 'backup'
+    $stamp = [DateTime]::UtcNow.ToString('yyyyMMddHHmmss')
+    $config = Join-Path $dataDir $script:SfgConfigName
 
-    if (Test-Path -LiteralPath (Join-Path $installDir 'manifest.json')) {
-        Stop-Refused "$installDir\manifest.json exists: the release installer manages this game. Use its uninstaller before a developer install."
-    }
     $manifest = $null
-    $recordedMode = $null
+    $recorded = @{}
+    $oldFiles = @()
     if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
         $manifest = Read-Manifest $manifestPath
-        # Manifests written before standalone mode existed have no mode.
-        $recordedMode = 'reshade'
-        if ($manifest.PSObject.Properties['mode'] -and $manifest.mode) { $recordedMode = [string]$manifest.mode }
-    }
-    $chosen = Resolve-InstallMode $Mode $dxgi $recordedMode $manifestPath -AllowModeChange:$AutoUpgrade
-    $standalone = $chosen.Mode -eq 'standalone'
-    # With a mode change, the manifest's mode records (reshade, dll) are the
-    # old mode's; the rest carries over.
-    $modeSwitch = [bool]$chosen.From
-    Step "mode: $($chosen.Mode) ($($chosen.Why))"
-
-    $reshadeVersion = $null
-    $base = $null
-    $ini = $null
-    if ($standalone) {
-        $target = $dxgi
-        $targetRel = 'dxgi.dll'
-    } else {
-        $reshadeVersion = (Get-Item -LiteralPath $dxgi).VersionInfo.ProductVersion
-        Step "ReShade: $dxgi, version $reshadeVersion"
-        $base = Resolve-ReShadeBase $game
-        $ini = $base.Ini
-        Step "ReShade base path: $($base.BasePath) (from $($base.Source))"
-        if (-not (Test-Path -LiteralPath $ini -PathType Leaf)) {
-            Stop-Refused "ReShade.ini not found at $ini. Start the game once with ReShade so that it writes ReShade.ini, then run this again."
-        }
-        Step "ReShade.ini: $ini"
-        $target = Join-Path $game $script:SfgDllName
-        $targetRel = $script:SfgDllName
+        $oldFiles = @($manifest.files | Where-Object { Test-InstalledRelPath ([string]$_.path) })
+        foreach ($f in $oldFiles) { $recorded[([string]$f.path).ToLowerInvariant()] = [string]$f.sha256 }
+        Step "an earlier install was found (since $($manifest.installedUtc)); this run upgrades it"
     }
 
-    if ($manifest -and -not $modeSwitch) {
-        if (-not $standalone -and -not (Test-SamePath $manifest.reshade.ini $ini)) {
-            Stop-Refused "the first install edited $($manifest.reshade.ini), but ReShade now uses $ini. Run dev-uninstall.ps1 first."
-        }
-        Step "existing developer install found (since $($manifest.installedUtc)); this run is an upgrade"
-    } elseif ($manifest) {
-        Step ("existing developer install found (since $($manifest.installedUtc)) in $($chosen.From) mode; this run is an " +
-            "upgrade that switches to $($chosen.Mode) mode (-AutoUpgrade)")
-        if (-not $standalone -and (Test-Path -LiteralPath $target)) {
-            Stop-Refused "$target exists but the manifest does not record it. Remove the DLL, or set EnableProxyLibrary=0 in ReShade.ini and delete the DLL, then run this again."
-        }
-    } elseif (-not $standalone -and (Test-Path -LiteralPath $target)) {
-        Stop-Refused "$target exists but there is no $manifestPath. Remove the DLL, or set EnableProxyLibrary=0 in ReShade.ini and delete the DLL, then run this again."
-    }
-
-    # Streamline first, the bridge DLL after it (spec 12 order).
-    $slDir = Join-Path $dataDir $script:SfgSlDirName
-    $slRecorded = @{}
-    $slOldFiles = @()
-    if ($manifest -and $manifest.PSObject.Properties['streamline']) {
-        $slOldFiles = @($manifest.streamline.files)
-        foreach ($f in $slOldFiles) { $slRecorded[([string]$f.path).ToLowerInvariant()] = [string]$f.sha256 }
-    }
-    $slPlans = @()
+    # The plan, in the order the files are written.
+    $plans = @()
     foreach ($file in $slSources) {
-        $name = Split-Path -Leaf $file
-        $rel = "$($script:SfgDataDirName)\$($script:SfgSlDirName)\$name"
-        $slTarget = Join-Path $slDir $name
-        if (-not $manifest -and (Test-Path -LiteralPath $slTarget)) {
-            Stop-Refused "$slTarget exists but there is no $manifestPath. Remove $slDir first, then run this again."
-        }
-        $slPlans += New-FilePlan $file $slTarget $rel $slRecorded[$rel.ToLowerInvariant()]
+        $plans += New-FilePlan $file "$($script:SfgDataDirName)\$($script:SfgSlDirName)\$(Split-Path -Leaf $file)" 'streamline' $recorded
     }
-    # dlssg_for_sm86 next to acs.exe (spec 10), after Streamline and before
-    # the Lua app (spec 12 order). A file counts as ours only while the
-    # manifest records it as installed.
-    $spoofOld = @()
-    if ($manifest -and $manifest.PSObject.Properties['spoof'] -and $manifest.spoof) { $spoofOld = @($manifest.spoof.files) }
-    $spoofRec = @{}
-    foreach ($f in $spoofOld) { $spoofRec[([string]$f.path).ToLowerInvariant()] = $f }
-    $spoofPlans = @()
+    if ($SpoofInstall.Count -gt 0 -and $SpoofRemove) { Stop-Refused '-SpoofInstall and -SpoofRemove exclude each other.' }
+    if ($MfgInstall -and $MfgRemove) { Stop-Refused '-MfgInstall and -MfgRemove exclude each other.' }
     foreach ($file in @($SpoofInstall | Where-Object { $_ })) {
         $name = Split-Path -Leaf $file
-        if ($script:SfgSpoofNames -notcontains $name) {
-            Stop-Refused "-SpoofInstall $file is not one of the dlssg_for_sm86 files ($($script:SfgSpoofNames -join ', '))."
+        if ($script:SfgSpoofNames -notcontains $name) { Stop-Refused "$file is not one of the dlssg_for_sm86 files ($($script:SfgSpoofNames -join ', '))." }
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Stop-Refused "$file was not found." }
+        $plan = New-FilePlan $file (Get-SpoofRel $name) 'spoof' $recorded
+        if ($plan.Changed -and $name -ieq 'dlssg_sm86.ini') {
+            # Recorded with the hash of the file we would have written, so that
+            # the next install still sees that somebody changed it.
+            Step "note: $($plan.Rel) was changed since the last install and stays as it is"
+            $plan.Source = $plan.Target
+            $plan.SourceHash = $plan.TargetHash
+            $plan.Changed = $false
+        } elseif ($plan.Changed -and -not $script:SfgSpoofRelDir) {
+            Stop-Refused "$($plan.Target) belongs to another program and is never replaced."
         }
-        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Stop-Refused "-SpoofInstall $file was not found." }
-        $rec = $spoofRec[$name.ToLowerInvariant()]
-        $recorded = $null
-        if ($rec -and [string]$rec.origin -eq 'installed') { $recorded = [string]$rec.sha256 }
-        $spoofPlans += New-FilePlan (Get-NormalizedPath (Resolve-Path -LiteralPath $file).ProviderPath) (Join-Path $game $name) $name $recorded
+        $plans += $plan
     }
-    $spoofFoundFiles = @()
-    foreach ($name in @($SpoofFound | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
-        if ($script:SfgSpoofNames -notcontains $name) {
-            Stop-Refused "-SpoofFound $name is not one of the dlssg_for_sm86 files ($($script:SfgSpoofNames -join ', '))."
-        }
-        if (@($spoofPlans | Where-Object { $_.Rel -ieq $name }).Count -gt 0) { Stop-Refused "$name is named by both -SpoofInstall and -SpoofFound." }
-        $path = Join-Path $game $name
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Stop-Refused "-SpoofFound names $name, but $path does not exist." }
-        $hash = Get-Sha256OfFile $path
-        $rec = $spoofRec[$name.ToLowerInvariant()]
-        if ($rec -and [string]$rec.origin -eq 'installed' -and [string]$rec.sha256 -eq $hash) {
-            $spoofFoundFiles += [ordered]@{ path = $name; sha256 = $hash; origin = 'installed' }
-            Step "$path is the dlssg_for_sm86 file an earlier run installed; kept, and still recorded as installed"
-        } else {
-            $spoofFoundFiles += [ordered]@{ path = $name; sha256 = $hash; origin = 'found' }
-            Step "$path was already there; left as it is and recorded as found (dev-uninstall.ps1 leaves it)"
-        }
-    }
-    # MFG-Unlocker into <game>\sotf-dlssg\mfg (-MfgInstall), after Streamline
-    # and before the Lua app. Only a file the manifest records as installed,
-    # with its hash, is ours; anything else there is never replaced.
-    if ($MfgInstall -and $MfgRemove) { Stop-Refused '-MfgInstall and -MfgRemove exclude each other.' }
-    $mfgOld = $null
-    if ($manifest -and $manifest.PSObject.Properties['mfgUnlocker'] -and $manifest.mfgUnlocker) { $mfgOld = $manifest.mfgUnlocker }
-    $mfgRecorded = $null
-    if ($mfgOld) {
-        $rec = @($mfgOld.files | Where-Object { [string]$_.path -ieq $script:SfgMfgRel -and [string]$_.origin -eq 'installed' })
-        if ($rec.Count -eq 1) { $mfgRecorded = [string]$rec[0].sha256 }
-    }
-    $mfgDir = Join-Path $dataDir $script:SfgMfgDirName
-    $mfgTarget = Join-Path $game $script:SfgMfgRel
-    $mfgPlans = @()
     if ($MfgInstall) {
-        if (-not (Test-Path -LiteralPath $MfgInstall -PathType Leaf)) { Stop-Refused "-MfgInstall $MfgInstall was not found." }
-        $mfgPlan = New-FilePlan (Get-NormalizedPath (Resolve-Path -LiteralPath $MfgInstall).ProviderPath) $mfgTarget $script:SfgMfgRel $mfgRecorded
-        if ($mfgPlan.Foreign) {
-            Stop-Refused ("$mfgTarget (SHA-256 $($mfgPlan.TargetHash)) was not installed by this script, and an MFG-Unlocker file " +
-                'that is not ours is never replaced. Delete it first if you no longer use it.')
-        }
-        $mfgPlans += $mfgPlan
+        if (-not (Test-Path -LiteralPath $MfgInstall -PathType Leaf)) { Stop-Refused "$MfgInstall was not found." }
+        $plans += New-FilePlan $MfgInstall (Get-MfgRel) 'mfg' $recorded
     }
-    $mfgRemoval = $null
-    if ($MfgRemove -and $mfgOld -and $mfgRecorded) { $mfgRemoval = New-ObsoletePlan $script:SfgMfgRel $mfgRecorded $mfgDir 'mfg' }
-    # The Lua app after Streamline and before the bridge (spec 12 order). A
-    # folder of that name that this script did not install may be another app:
-    # refused. The folders a first install creates are recorded, deepest first,
-    # so that the uninstaller removes them again when they are empty.
-    $luaDir = Join-Path $game $script:SfgLuaAppRelDir
-    $luaRecorded = @{}
-    $luaOldFiles = @()
-    $luaCreatedDirs = @()
-    if ($manifest -and $manifest.PSObject.Properties['luaApp'] -and $manifest.luaApp) {
-        $luaOldFiles = @($manifest.luaApp.files)
-        foreach ($f in $luaOldFiles) { $luaRecorded[([string]$f.path).ToLowerInvariant()] = [string]$f.sha256 }
-        $luaCreatedDirs = @($manifest.luaApp.createdDirs | ForEach-Object { [string]$_ })
-    } else {
-        if (Test-Path -LiteralPath $luaDir) {
-            Stop-Refused ("$luaDir exists but was not installed by this script; it may be another CSP app of that " +
-                'name. If you no longer use it, remove or rename it, then run this again.')
-        }
-        for ($rel = $script:SfgLuaAppRelDir; $rel; $rel = Split-Path -Parent $rel) {
-            if (-not (Test-Path -LiteralPath (Join-Path $game $rel))) { $luaCreatedDirs += $rel }
-        }
-    }
-    $luaPlans = @()
-    foreach ($file in $luaSources) {
-        $rel = "$($script:SfgLuaAppRelDir)\$($file.Substring($luaSourceDir.Length + 1))"
-        $luaPlans += New-FilePlan $file (Join-Path $game $rel) $rel $luaRecorded[$rel.ToLowerInvariant()]
-    }
-    # The uninstaller and the log collector (-Tools) into <game>\sotf-dlssg,
-    # after the Lua app and before the bridge, so that the game never loads
-    # a bridge that has no uninstaller next to it. Without -Tools the
-    # earlier records stay as they are.
-    $toolOldFiles = @()
-    $toolRecorded = @{}
-    if ($manifest -and $manifest.PSObject.Properties['tools'] -and $manifest.tools) {
-        $toolOldFiles = @($manifest.tools.files | Where-Object { Test-ToolRelPath ([string]$_.path) })
-        foreach ($f in $toolOldFiles) { $toolRecorded[([string]$f.path).ToLowerInvariant()] = [string]$f.sha256 }
-    }
-    $toolPlans = @()
-    if ($toolSet) {
-        foreach ($t in $toolSet.Files) {
-            $toolPlans += New-FilePlan $t.Source (Join-Path $game $t.Rel) $t.Rel $toolRecorded[$t.Rel.ToLowerInvariant()]
-        }
-    }
-    $dllRecorded = $null
-    if ($manifest -and -not $modeSwitch) { $dllRecorded = [string]$manifest.dll.sha256 }
-    $dllPlan = New-FilePlan $source $target $targetRel $dllRecorded
-    $plans = @($slPlans) + @($spoofPlans) + @($mfgPlans) + @($luaPlans) + @($toolPlans) + @($dllPlan)
-    # Changed outside this script: replaced only with consent (spec 12).
-    $foreign = @($plans | Where-Object { $_.Foreign })
-    if ($foreign.Count -gt 0 -and -not ($Force -or $AutoUpgrade)) {
-        $what = @($foreign | ForEach-Object {
-                $was = if ($_.Recorded) { "the recorded one is $($_.Recorded)" } else { 'the manifest has no record of it' }
-                "$($_.Target) was changed outside this script: its SHA-256 is $($_.TargetHash), $was"
-            })
-        Stop-Refused (($what -join '; ') + ". Run again with -Force to replace it; a copy is kept in $installDir\backup.")
-    }
+    foreach ($t in $toolSources) { $plans += New-FilePlan $t.Source $t.Rel 'tools' $recorded }
+    $plans += New-FilePlan $source $script:SfgBridgeRel 'bridge' $recorded
 
-    # Files an earlier run installed that this build no longer ships go, each
-    # only while it is the version installed, or with -Force or -AutoUpgrade.
+    # Files of the last install that this one does not write. A part this run
+    # says nothing about stays: the tools without -Tools, and dlssg_for_sm86
+    # and MFG-Unlocker without their -Remove switch.
+    $keptParts = @()
+    if (-not $Tools) { $keptParts += 'tools' }
+    if (-not $SpoofRemove) { $keptParts += 'spoof' }
+    if (-not $MfgRemove) { $keptParts += 'mfg' }
+    $planned = @{}
+    foreach ($p in $plans) { $planned[$p.Rel.ToLowerInvariant()] = $true }
+    $keep = @()
     $obsolete = @()
-    foreach ($f in $slOldFiles) {
-        if (@($slPlans | Where-Object { $_.Rel -ieq [string]$f.path }).Count -eq 0) {
-            $obsolete += New-ObsoletePlan ([string]$f.path) ([string]$f.sha256) $slDir 'streamline'
-        }
-    }
-    foreach ($f in $luaOldFiles) {
-        if (@($luaPlans | Where-Object { $_.Rel -ieq [string]$f.path }).Count -eq 0) {
-            $obsolete += New-ObsoletePlan ([string]$f.path) ([string]$f.sha256) $luaDir 'luaApp'
-        }
-    }
-    if ($toolSet) {
-        foreach ($f in $toolOldFiles) {
-            if (@($toolPlans | Where-Object { $_.Rel -ieq [string]$f.path }).Count -eq 0) {
-                $obsolete += New-ObsoletePlan ([string]$f.path) ([string]$f.sha256) $dataDir 'tools'
-            }
-        }
-    }
-    $obsoleteRemove = @($obsolete | Where-Object { $_.Inside -and $_.Hash -and ($_.Hash -eq $_.Recorded -or $Force -or $AutoUpgrade) })
-    $obsoleteKeep = @($obsolete | Where-Object { $_.Hash -and -not ($_.Inside -and ($_.Hash -eq $_.Recorded -or $Force -or $AutoUpgrade)) })
-
-    # From ReShade mode: that mode's [PROXY] keys go back and its
-    # sotf-dlssg.dll goes, each only while it is still ours.
-    $oldIni = $null
-    $oldIniBytes = $null
-    $oldIniNewBytes = $null
-    $oldIniReport = @()
-    $oldDll = $null
-    if ($modeSwitch -and $chosen.From -eq 'reshade') {
-        $oldIni = [string]$manifest.reshade.ini
-        if ($oldIni -and (Test-Path -LiteralPath $oldIni -PathType Leaf)) {
-            $oldIniBytes = [System.IO.File]::ReadAllBytes($oldIni)
-            $oldDoc = ConvertFrom-IniBytes $oldIniBytes
-            $oldIniReport = @(Restore-ProxyKeys $oldDoc $manifest.reshade)
-            $oldIniNewBytes = ConvertTo-IniBytes $oldDoc
-        }
-        $oldDll = New-ObsoletePlan ([string]$manifest.dll.path) ([string]$manifest.dll.sha256) $game
-    }
-
-    $edit = $null
-    $newIniBytes = $null
-    $iniHashBefore = $null
-    $iniHashAfter = $null
-    $proxyValue = $null
-    if (-not $standalone) {
-        $iniBytes = [System.IO.File]::ReadAllBytes($ini)
-        $iniHashBefore = Get-Sha256OfBytes $iniBytes
-        $doc = ConvertFrom-IniBytes $iniBytes
-        foreach ($value in @((Get-ProxyKeyValues $doc).Proxy)) {
-            if ($value.Trim() -ne '' -and -not (Test-NamesOurDll $value)) {
-                Stop-Refused "[PROXY] ProxyLibrary=$value in $($ini): another DLL is already chained behind ReShade. The bridge cannot be installed next to it; remove that DLL from ReShade.ini first if you no longer use it."
-            }
-        }
-
-        $proxyValue = $script:SfgDllName
-        if (-not (Test-SamePath $base.BasePath $game)) { $proxyValue = $target }
-        if ($proxyValue.Contains(',')) {
-            Stop-Refused "the DLL path '$proxyValue' contains a comma, which ReShade's ini parser splits on."
-        }
-        $values = [ordered]@{ EnableProxyLibrary = '1'; ProxyLibrary = $proxyValue }
-        $edit = Set-ProxyKeys $doc $values
-        $newIniBytes = ConvertTo-IniBytes $doc
-        $iniHashAfter = Get-Sha256OfBytes $newIniBytes
+    foreach ($f in $oldFiles) {
+        if ($planned.ContainsKey(([string]$f.path).ToLowerInvariant())) { continue }
+        if ($keptParts -contains [string]$f.part) { $keep += $f } else { $obsolete += $f }
     }
 
     $now = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
-    $configExisted = Test-Path -LiteralPath $config -PathType Leaf
     $installedUtc = $now
-    $configCreated = -not $configExisted
+    $foundBefore = @()
+    $used = [ordered]@{ spoof = $false; mfg = $false }
     if ($manifest) {
-        $installedUtc = $manifest.installedUtc
-        $configCreated = [bool]$manifest.config.created
-    }
-    $reshadeRecord = $null
-    if ($standalone) {
-        $reshadeRecord = $null
-    } elseif ($manifest -and -not $modeSwitch) {
-        $reshadeRecord = $manifest.reshade
-        $reshadeRecord.iniSha256After = $iniHashAfter
+        $installedUtc = [string]$manifest.installedUtc
+        $foundBefore = @($manifest.foundBefore | ForEach-Object { [string]$_ })
+        $used.spoof = [bool]$manifest.used.spoof
+        $used.mfg = [bool]$manifest.used.mfg
     } else {
-        $reshadeRecord = [ordered]@{
-            productVersion  = $reshadeVersion
-            basePath        = $base.BasePath
-            basePathSource  = $base.Source
-            ini             = $ini
-            iniSha256Before = $iniHashBefore
-            iniSha256After  = $iniHashAfter
-            hadBom          = $doc.Bom
-            sectionAdded    = $edit.Record.sectionAdded
-            blankLineAdded  = $edit.Record.blankLineAdded
-            keys            = $edit.Record.keys
+        # What the two add-ons write into the game folder while it runs, when
+        # it is there already: from another install of them, so the uninstall
+        # leaves it.
+        foreach ($name in @($script:SfgSpoofDataDirName) + $script:SfgMfgGameFiles) {
+            if (Test-Path -LiteralPath (Join-Path $game $name)) { $foundBefore += $name }
         }
     }
-    # The files this run installs, plus earlier ones it no longer ships but
-    # keeps because they were changed (the uninstaller still knows them).
-    $slFiles = @($slPlans | ForEach-Object { [ordered]@{ path = $_.Rel; sha256 = $_.SourceHash } })
-    $luaFiles = @($luaPlans | ForEach-Object { [ordered]@{ path = $_.Rel; sha256 = $_.SourceHash } })
-    $toolFiles = @($toolPlans | ForEach-Object { [ordered]@{ path = $_.Rel; sha256 = $_.SourceHash } })
-    foreach ($o in $obsoleteKeep) {
-        $rec = [ordered]@{ path = $o.Rel; sha256 = $o.Recorded }
-        if ($o.Kind -eq 'streamline') { $slFiles += $rec } elseif ($o.Kind -eq 'tools') { $toolFiles += $rec } else { $luaFiles += $rec }
-    }
-    $toolsRecord = $null
-    if ($toolSet) {
-        $toolsRecord = [ordered]@{ source = $toolSet.Dir; files = $toolFiles }
-    } elseif ($manifest -and $manifest.PSObject.Properties['tools'] -and $manifest.tools) {
-        $toolsRecord = $manifest.tools
-    }
-    # dlssg_for_sm86: a file copied now is installed, unless the same file was
-    # already there and the manifest does not record it as ours; earlier
-    # records this run does not touch are kept.
-    $spoofFiles = @()
-    foreach ($plan in $spoofPlans) {
-        $rec = $spoofRec[$plan.Rel.ToLowerInvariant()]
-        $origin = 'installed'
-        if ($plan.TargetHash -and $plan.TargetHash -eq $plan.SourceHash -and -not ($rec -and [string]$rec.origin -eq 'installed')) { $origin = 'found' }
-        $spoofFiles += [ordered]@{ path = $plan.Rel; sha256 = $plan.SourceHash; origin = $origin }
-    }
-    $spoofFiles += $spoofFoundFiles
-    $spoofRecord = $null
-    if ($spoofFiles.Count -gt 0) {
-        foreach ($f in $spoofOld) {
-            if (-not ($spoofFiles | Where-Object { $_.path -ieq [string]$f.path })) {
-                $spoofFiles += [ordered]@{ path = [string]$f.path; sha256 = [string]$f.sha256; origin = [string]$f.origin }
-            }
-        }
-        $spoofRecord = [ordered]@{
-            project    = $script:SfgSpoofProject
-            version    = $script:SfgSpoofVersion
-            repository = $script:SfgSpoofRepository
-            commit     = $script:SfgSpoofCommit
-            files      = $spoofFiles
-        }
-    } elseif ($manifest -and $manifest.PSObject.Properties['spoof'] -and $manifest.spoof) {
-        $spoofRecord = $manifest.spoof
-    }
-    # MFG-Unlocker: the copy installed now; none after -MfgRemove (a changed
-    # copy that stays is no longer ours); else the earlier record.
-    $mfgRecord = $null
-    if ($mfgPlans.Count -gt 0) {
-        $mfgRecord = [ordered]@{
-            project     = $script:SfgMfgProject
-            version     = $script:SfgMfgPin.Version
-            repository  = $script:SfgMfgRepository
-            tag         = Get-MfgTag
-            asset       = Get-MfgAsset
-            assetSha256 = $script:SfgMfgPin.ZipSha256
-            files       = @([ordered]@{ path = $script:SfgMfgRel; sha256 = $mfgPlans[0].SourceHash; origin = 'installed' })
-        }
-    } elseif (-not $MfgRemove -and $mfgOld) {
-        $mfgRecord = $mfgOld
-    }
-    # Whether an MFG-Unlocker of ours was ever here: set when one is
-    # installed or recorded, and kept after -MfgRemove (install.bat
-    # -NoMfgUnlocker, a GPU change) took that copy out again, so that
-    # dev-uninstall.ps1 -RemoveData still deletes the files it wrote.
-    $mfgUsed = ($mfgPlans.Count -gt 0) -or [bool]$mfgRecorded -or
-        [bool]($manifest -and $manifest.PSObject.Properties['mfgUnlockerUsed'] -and $manifest.mfgUnlockerUsed)
-    # The package install's record of the NVIDIA Smooth Motion change in the
-    # driver profile (dev-common.ps1): the package's install.ps1 writes it
-    # after this script, and every run keeps it, so that dev-uninstall.ps1
-    # can restore the driver setting.
-    $driverProfileRecord = Get-ManifestDriverProfile $manifest
-    # Schema 2 adds mode, schema 3 luaApp, schema 4 spoof, schema 5 tools,
-    # schema 6 mfgUnlocker, schema 7 driverProfile; dev-uninstall.ps1 reads a
-    # schema 1 manifest as reshade, and one without luaApp, spoof, tools,
-    # mfgUnlocker or driverProfile as one without the Lua app, the spoof, the
-    # tools, MFG-Unlocker or a driver profile change. Every run writes the
-    # whole manifest, so an older one becomes schema 7 on the next install.
+    if (@($plans | Where-Object { $_.Part -eq 'spoof' }).Count -gt 0) { $used.spoof = $true }
+    if ($MfgInstall) { $used.mfg = $true }
     $newManifest = [ordered]@{
-        schema       = 7
-        tool         = 'tools\dev-install.ps1'
-        mode         = $chosen.Mode
-        state        = 'installing'
-        installedUtc = $installedUtc
-        updatedUtc   = $now
-        gameDir      = $game
-        reshade      = $reshadeRecord
-        streamline   = [ordered]@{ source = $slSourceDir; files = $slFiles }
-        spoof        = $spoofRecord
-        mfgUnlocker  = $mfgRecord
-        mfgUnlockerUsed = $mfgUsed
-        luaApp       = [ordered]@{ source = $luaSourceDir; dir = $script:SfgLuaAppRelDir; createdDirs = $luaCreatedDirs; files = $luaFiles }
-        tools        = $toolsRecord
-        dll          = [ordered]@{ path = $targetRel; source = $source; sha256 = $sourceHash }
-        config       = [ordered]@{ path = "$($script:SfgDataDirName)\sotf-dlssg.ini"; created = $configCreated }
-        driverProfile = $driverProfileRecord
+        schema        = $script:SfgManifestSchema
+        state         = 'installing'
+        installedUtc  = $installedUtc
+        updatedUtc    = $now
+        gameDir       = $game
+        files         = @($plans | ForEach-Object { [ordered]@{ path = $_.Rel; sha256 = $_.RecordHash; part = $_.Part } }) + @($keep)
+        # Whether an install ever put these there, also when a later one
+        # removed them: the uninstall then deletes what they wrote.
+        used          = $used
+        foundBefore   = $foundBefore
+        driverProfile = Get-ManifestDriverProfile $manifest
     }
 
-    # Changes start here. A mode change from ReShade mode undoes that mode
-    # first, while the old manifest still describes it; then the manifest goes
-    # first so that an interrupted install can still be undone by
-    # dev-uninstall.ps1.
-    $backupDir = Join-Path $installDir 'backup'
-    $stamp = [DateTime]::UtcNow.ToString('yyyyMMddHHmmss')
-    $backupsToDrop = @()
-    if ($modeSwitch -and $chosen.From -eq 'reshade') {
-        foreach ($line in $oldIniReport) { Step "old ReShade.ini $line" }
-        if ($oldIniNewBytes -and (Get-Sha256OfBytes $oldIniNewBytes) -ne (Get-Sha256OfBytes $oldIniBytes)) {
-            $rollback += @{ Kind = 'restorebytes'; Path = $oldIni; Bytes = $oldIniBytes }
-            $tempFiles += "$oldIni.new"
-            [void](Write-BytesViaTemp $oldIni $oldIniNewBytes)
-            Step "wrote $oldIni (hash verified)"
-        }
-        if ($oldDll.Hash -and $oldDll.Hash -eq $oldDll.Recorded) {
-            $drop = Remove-ObsoleteFile $oldDll $backupDir $stamp 'the bridge of the ReShade-mode install (mode change)'
-            if ($drop) { $backupsToDrop += $drop }
-        } elseif ($oldDll.Hash) {
-            Step "note: $($oldDll.Path) is not the bridge the ReShade-mode install copied (SHA-256 $($oldDll.Hash)); left in place"
-        }
-    }
+    # Changes start here; the record goes first, so that an interrupted
+    # install can be undone.
     New-DirForInstall $installDir
     if ($manifest) {
-        $rollback += @{ Kind = 'restore'; Path = $manifestPath; Text = [System.IO.File]::ReadAllText($manifestPath) }
+        $rollback += @{ Kind = 'text'; Path = $manifestPath; Text = [System.IO.File]::ReadAllText($manifestPath, $script:Utf8NoBom) }
     } else {
         $rollback += @{ Kind = 'file'; Path = $manifestPath }
     }
-    Write-Manifest $manifestPath $newManifest
-    Step "wrote $manifestPath"
+    Write-Utf8NoBom $manifestPath ($newManifest | ConvertTo-Json -Depth 8)
 
-    foreach ($plan in $plans) {
-        $drop = Install-PlannedFile $plan $backupDir $stamp
-        if ($drop) { $backupsToDrop += $drop }
+    foreach ($plan in @($plans | Where-Object { $_.Part -ne 'bridge' })) {
+        Install-PlannedFile $plan
+        # The helper runs elevated; the mark of the web it kept from the
+        # downloaded zip would bring SmartScreen before Windows' own prompt.
+        if ($plan.Rel -ieq "$($script:SfgDataDirName)\$($script:SfgDrsHelperName)") { Unblock-DrsHelper $plan.Target }
     }
-    # After its hash check: the helper runs elevated, and the mark of the web
-    # it kept from a downloaded zip would bring SmartScreen before the UAC
-    # prompt (review finding A-2).
-    foreach ($plan in @($toolPlans | Where-Object { $_.Rel -ieq "$($script:SfgDataDirName)\$($script:SfgDrsHelperName)" })) {
-        Unblock-DrsHelper $plan.Target
-    }
-    foreach ($o in $obsoleteRemove) {
-        $drop = Remove-ObsoleteFile $o $backupDir $stamp
-        if ($drop) { $backupsToDrop += $drop }
-    }
-    foreach ($o in $obsoleteKeep) {
-        Step "note: $($o.Path) is a file an earlier run installed that this build no longer ships; it was changed since (SHA-256 $($o.Hash)), so it stays (-Force removes it)"
-    }
-    if ($mfgRemoval -and $mfgRemoval.Hash) {
-        if ($mfgRemoval.Hash -eq $mfgRemoval.Recorded) {
-            $drop = Remove-ObsoleteFile $mfgRemoval $backupDir $stamp 'the MFG-Unlocker an earlier install put there (-MfgRemove)'
-            if ($drop) { $backupsToDrop += $drop }
-        } else {
-            Step ("WARNING: $($mfgRemoval.Path) was changed since the install (SHA-256 $($mfgRemoval.Hash)); it stays, and it is no " +
-                'longer recorded as ours. Delete it by hand if you no longer use it.')
-        }
-    }
-
-    if ($configExisted) {
-        Step "kept the existing $config"
-        $configBytes = [System.IO.File]::ReadAllBytes($config)
-        $headroom = Update-OldHeadroomDefault $configBytes
-        if ($headroom.Actions.Count -gt 0) {
-            $rollback += @{ Kind = 'restorebytes'; Path = $config; Bytes = $configBytes }
-            $tempFiles += "$config.new"
-            [void](Write-BytesViaTemp $config $headroom.Bytes)
-            foreach ($action in $headroom.Actions) { Step $action }
-        }
-        if ($mfgPlans.Count -gt 0) {
-            $configBytes = [System.IO.File]::ReadAllBytes($config)
-            $withKey = Add-MfgUnlockerKey $configBytes
-            if ($withKey) {
-                $rollback += @{ Kind = 'restorebytes'; Path = $config; Bytes = $configBytes }
-                $tempFiles += "$config.new"
-                [void](Write-BytesViaTemp $config $withKey)
-                Step 'added mfg_unlocker=1 to the end of [bridge] (MFG-Unlocker is installed)'
-            }
-        }
-        $configDoc = Read-IniDoc $config
-        $lacking = @($script:SfgM3ConfigKeys | Where-Object { $null -eq (Get-IniFirstValue $configDoc 'bridge' $_) })
-        if ($lacking.Count -gt 0) {
-            Step "note: it lacks the M3 keys $($lacking -join ', '); the bridge uses their defaults (see Get-DefaultConfigText in tools\dev-install.ps1)"
-        }
+    if (Test-Path -LiteralPath $config -PathType Leaf) {
+        Step "kept your settings, $config"
     } else {
         $rollback += @{ Kind = 'file'; Path = $config }
-        Write-Utf8NoBom $config (Get-DefaultConfigText)
-        Step "wrote $config (defaults, log_level=debug)"
+        [void](Copy-FileViaTemp $DefaultConfig $config)
+        Step "wrote the default settings, $config"
     }
-
-    if (-not $standalone) {
-        foreach ($action in $edit.Actions) { Step "ReShade.ini $action" }
-        if ($iniHashAfter -eq $iniHashBefore) {
-            Step 'ReShade.ini already loads the bridge; not rewritten'
-        } else {
-            $tempFiles += "$ini.new"
-            [void](Write-BytesViaTemp $ini $newIniBytes)
-            $iniCommitted = $true
-            Step "wrote $ini (hash verified)"
+    foreach ($f in $obsolete) {
+        $path = Join-Path $game ([string]$f.path)
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        $hash = Get-Sha256OfFile $path
+        $isOurs = $hash -eq [string]$f.sha256
+        $inData = ([string]$f.path).StartsWith("$($script:SfgDataDirName)\", [System.StringComparison]::OrdinalIgnoreCase)
+        if (-not $isOurs -and -not $inData) {
+            Step "note: $path was changed since the last install; it stays, and it is no longer counted as ours"
+            continue
         }
+        $backup = New-Backup $path $hash
+        Remove-Item -LiteralPath $path -Force
+        if ($isOurs) { $dropBackups += $backup }
+        Step "removed $($f.path), which this install does not need$(if (-not $isOurs) { "; it was changed, a copy is kept as $backup" })"
     }
+    Install-PlannedFile ($plans | Where-Object { $_.Part -eq 'bridge' })
 
     $newManifest.state = 'installed'
-    Write-Manifest $manifestPath $newManifest
-    # sotf-dlssg\mfg when -MfgRemove left it empty.
-    if ($mfgRemoval -and (Test-Path -LiteralPath $mfgDir -PathType Container) -and @(Get-ChildItem -LiteralPath $mfgDir -Force).Count -eq 0) {
-        Remove-Item -LiteralPath $mfgDir -Force
-    }
-    # Folders of the Lua app that the removed files leave empty.
-    if ($obsoleteRemove.Count -gt 0 -and (Test-Path -LiteralPath $luaDir -PathType Container)) {
-        foreach ($d in @(Get-ChildItem -LiteralPath $luaDir -Directory -Recurse -Force | Sort-Object { $_.FullName.Length } -Descending)) {
-            if (@(Get-ChildItem -LiteralPath $d.FullName -Force).Count -eq 0) { Remove-Item -LiteralPath $d.FullName -Force }
+    Write-Utf8NoBom $manifestPath ($newManifest | ConvertTo-Json -Depth 8)
+    $rollback = @()
+
+    # The backups of our own old files were only for the rollback; then the
+    # folders that are empty now.
+    foreach ($b in $dropBackups) { Remove-Item -LiteralPath $b -Force -ErrorAction SilentlyContinue }
+    foreach ($d in @($backupDir, (Join-Path $game $script:SfgMfgRelDir), $(if ($script:SfgSpoofRelDir) { Join-Path $game $script:SfgSpoofRelDir }))) {
+        if ($d -and (Test-Path -LiteralPath $d -PathType Container) -and @(Get-ChildItem -LiteralPath $d -Force).Count -eq 0) {
+            Remove-Item -LiteralPath $d -Force
         }
     }
-    $toolScriptsDir = Join-Path $dataDir $script:SfgToolsScriptsDirName
-    if (@($obsoleteRemove | Where-Object { $_.Kind -eq 'tools' }).Count -gt 0 -and (Test-Path -LiteralPath $toolScriptsDir -PathType Container) -and
-        @(Get-ChildItem -LiteralPath $toolScriptsDir -Force).Count -eq 0) {
-        Remove-Item -LiteralPath $toolScriptsDir -Force
-    }
-    # Previous versions of ours: only the rollback needed them.
-    foreach ($drop in $backupsToDrop) { Remove-Item -LiteralPath $drop -Force }
-    if ($backupsToDrop.Count -gt 0 -and @(Get-ChildItem -LiteralPath $backupDir -Force).Count -eq 0) {
-        Remove-Item -LiteralPath $backupDir -Force
-    }
-    if ($standalone) {
-        Say "done. The bridge is $target (standalone mode, no ReShade), the CSP Lua app $luaDir. Undo with tools\dev-uninstall.ps1."
-    } else {
-        Say "done. ReShade now loads $proxyValue; the CSP Lua app is $luaDir. Undo with tools\dev-uninstall.ps1."
-    }
+    Say "done: $(Join-Path $game $script:SfgBridgeRel) and $dataDir."
 } catch {
     $exitCode = 1
     if (Test-IsRefusal $_) {
@@ -1097,37 +373,32 @@ try {
         Write-Host "  at $($_.InvocationInfo.ScriptName):$($_.InvocationInfo.ScriptLineNumber)"
         if (Test-AccessDenied $_) { Write-AccessDeniedHint $game }
     }
+    [array]::Reverse($rollback)
+    foreach ($item in $rollback) {
+        try {
+            if ($item.Kind -eq 'text') {
+                Write-Utf8NoBom $item.Path $item.Text
+                Write-Host "  rolled back: restored $($item.Path)"
+            } elseif ($item.Kind -eq 'restorefile') {
+                # A file that could not be replaced is still the old one.
+                if (-not (Test-Path -LiteralPath $item.Path) -or (Get-Sha256OfFile $item.Path) -ne (Get-Sha256OfFile $item.Backup)) {
+                    [void](Copy-FileViaTemp $item.Backup $item.Path)
+                    Write-Host "  rolled back: restored $($item.Path)"
+                }
+                Remove-Item -LiteralPath $item.Backup -Force
+            } elseif ($item.Kind -eq 'file' -and (Test-Path -LiteralPath $item.Path)) {
+                Remove-Item -LiteralPath $item.Path -Force
+                Write-Host "  rolled back: removed $($item.Path)"
+            } elseif ($item.Kind -eq 'dir' -and (Test-Path -LiteralPath $item.Path) -and @(Get-ChildItem -LiteralPath $item.Path -Force).Count -eq 0) {
+                Remove-Item -LiteralPath $item.Path -Force
+                Write-Host "  rolled back: removed $($item.Path)"
+            }
+        } catch {
+            Write-Host "  rollback of $($item.Path) failed: $($_.Exception.Message)"
+        }
+    }
     foreach ($temp in @($tempFiles)) {
         if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
-    }
-    if ($rollback.Count -gt 0 -and -not $iniCommitted) {
-        [array]::Reverse($rollback)
-        foreach ($item in $rollback) {
-            try {
-                if ($item.Kind -eq 'restore') {
-                    Write-Utf8NoBom $item.Path $item.Text
-                    Write-Host "  rolled back: restored $($item.Path)"
-                } elseif ($item.Kind -eq 'restorebytes') {
-                    [void](Write-BytesViaTemp $item.Path $item.Bytes)
-                    Write-Host "  rolled back: restored $($item.Path)"
-                } elseif ($item.Kind -eq 'restorefile') {
-                    [void](Copy-FileViaTemp $item.Backup $item.Path)
-                    Remove-Item -LiteralPath $item.Backup -Force
-                    Write-Host "  rolled back: restored $($item.Path) from its backup"
-                } elseif ($item.Kind -eq 'file' -and (Test-Path -LiteralPath $item.Path)) {
-                    Remove-Item -LiteralPath $item.Path -Force
-                    Write-Host "  rolled back: removed $($item.Path)"
-                } elseif ($item.Kind -eq 'dir' -and (Test-Path -LiteralPath $item.Path) -and
-                    @(Get-ChildItem -LiteralPath $item.Path -Force).Count -eq 0) {
-                    Remove-Item -LiteralPath $item.Path -Force
-                    Write-Host "  rolled back: removed $($item.Path)"
-                }
-            } catch {
-                Write-Host "  rollback of $($item.Path) failed: $($_.Exception.Message)"
-            }
-        }
-    } elseif ($iniCommitted) {
-        Write-Host '  ReShade.ini was already changed; run tools\dev-uninstall.ps1 to undo.'
     }
 }
 exit $exitCode

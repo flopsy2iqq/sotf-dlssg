@@ -1,339 +1,249 @@
 <#
 .SYNOPSIS
-  Collects the sotf-dlssg logs and a system report into one zip to send back.
+  Collects the sotf-dlssg logs and a system report into one zip for a bug report.
 
 .DESCRIPTION
-  Read-only: nothing in the game folder or on the system is changed. It only
-  writes sotf-dlssg-logs-<yyyyMMdd-HHmmss>.zip into -OutDir, by default next to
-  this script (the test package's tools\collect-logs.bat passes its own
-  folder, <game>\sotf-dlssg\collect-logs.bat that game folder's sotf-dlssg), and
-  prints the zip's full path; collect-sysinfo.ps1 writes its report into the
-  staging folder, which is deleted after zipping.
-  The zip holds:
-    sotf-dlssg\logs\...        the bridge's logs (bridge.log, bridge.prev.log) and
-                             the Streamline logs it writes into the same folder
-    sotf-dlssg\sotf-dlssg.ini    the bridge's settings
-    sotf-dlssg\install\dev-manifest.json
-                             what install.ps1 installed (mode, file hashes)
-    game-files.txt           the game folder's files with versions, and SHA-256
-                             of its DLLs, of sotf-dlssg\sl, of sotf-dlssg\mfg, of the
-                             CSP Lua app in apps\lua\SotfDlssg and of dlssg_sm86
-    dlssg_sm86\logs\...      the dlssg_for_sm86 spoof's own logs (loader_<pid>.jsonl,
-                             backend_<pid>.jsonl), the newest 20, when the spoof
-                             is installed
-    mfg-unlocker\...         MFG-Unlocker's settings and status next to acs.exe
-                             (RTXMFG-Universal.json, RTXMFG-Universal.status.json,
-                             RTX40MFG-UI.ini, RTX40MFG-UI-layout.ini) and its logs
-                             in %TEMP% (RTXMFG-acs-<id>.log, .previous.log and
-                             -intervals.csv), when it ran
-    documents\...            Assetto Corsa's log.txt and CSP's
-                             custom_shaders_patch.log of the last run, and
-                             acdlssg-lua-app.txt: the lines of that CSP log from or
-                             about the Lua app (CSP writes a Lua app's ac.log,
-                             ac.warn and ac.error lines there, tagged
-                             "[Lua: App: SOTF DLSS-G]", "[Lua: App: SOTF DLSS-G
-                             Camera]" before the settings window, and its
-                             loading lines name apps\lua\SotfDlssg)
-    crash-events.txt         Windows Application log entries that name acs.exe,
-                             from the last 7 days
-    sysinfo\...              collect-sysinfo.ps1's report and dxdiag.txt (not
-                             with -SkipSysinfo; dxdiag takes up to a minute)
-    collect-logs.txt         what was found and what was missing
-  The game is found through Steam's libraryfolders.vdf unless -GameDir is
-  given; the Assetto Corsa documents folder is Documents\Assetto Corsa unless
-  -AcDocsDir is given. Works from the repository's tools folder and from the test package
-  (which keeps the helper scripts in scripts\). The last line is "Press Enter
-  to exit", so that a double-clicked window stays open; not with -NoPause or
-  when the input is redirected.
+  Read-only: nothing in the game folder or on the system is changed, and nothing
+  is sent anywhere. It writes sotf-dlssg-logs-<yyyyMMdd-HHmmss>.zip to the desktop
+  (or into -OutDir) and prints its path. The zip holds:
+    sotf-dlssg\...          the bridge's and Streamline's logs, sotf-dlssg.ini and
+                            the record of the install
+    dlssg_sm86\...          the newest logs of dlssg_for_sm86, when it is installed
+    mfg-unlocker\...        MFG-Unlocker's settings and logs, when it ran
+    game-files.txt          names, sizes and versions of the files next to the exe
+                            and in <game>\sotf-dlssg
+    player-log.txt,         the graphics lines of the game's Player.log and
+    player-prev-log.txt     Player-prev.log, and nothing else of them
+    graphics-settings.txt   the graphics and display settings of the game, and
+                            nothing else of its settings file
+    crash-events.txt        what Windows recorded about crashes of the game in the
+                            last 7 days: the module, the code and the offset
+    system.txt              Windows, CPU, GPUs, drivers and monitors
+    collect-logs.txt        what was found and what was missing
+
+  Privacy: Player.log and the settings file also hold server names, Steam IDs,
+  chat and folder names. Only lines with a known graphics format are copied from
+  them, never the files. In every text the zip gets, the Windows user name in
+  paths, the computer's name, Steam IDs, network addresses and e-mail addresses
+  are replaced (Protect-Text in dev-common.ps1).
+
+.PARAMETER GameDir
+  The game folder. Default: found through Steam.
+
+.PARAMETER OutDir
+  Where the zip goes. Default: the desktop.
+
+.PARAMETER SettingsDir
+  The folder with Player.log and SonsGameSettings.cfg. Default:
+  %USERPROFILE%\AppData\LocalLow\Endnight\SonsOfTheForest.
+
+.PARAMETER SkipSysinfo
+  Without system.txt (it takes up to a minute).
 
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File .\collect-logs.ps1
 #>
 param(
     [string]$GameDir,
-    [string]$AcDocsDir,
+    [string]$OutDir,
+    [string]$SettingsDir,
     [switch]$SkipSysinfo,
-    [switch]$NoPause,
-    # Where the zip goes; default: next to this script.
-    [string]$OutDir
+    [switch]$NoPause
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
+. (Join-Path $PSScriptRoot 'dev-common.ps1')
 
-function Find-Helper([string]$Name) {
-    foreach ($dir in @($PSScriptRoot, (Join-Path $PSScriptRoot 'scripts'))) {
-        $path = Join-Path $dir $Name
-        if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
-    }
-    return $null
-}
-
-$notes = New-Object System.Collections.Generic.List[string]
-function Note([string]$Line) { $notes.Add($Line); Write-Host "  $Line" }
-
-# Copies a file even while another process has it open for writing.
-function Copy-Shared([string]$Source, [string]$Target) {
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Target) | Out-Null
-    $in = [System.IO.File]::Open($Source, 'Open', 'Read', 'ReadWrite, Delete')
-    try {
-        $out = [System.IO.File]::Create($Target)
-        try { $in.CopyTo($out) } finally { $out.Dispose() }
-    } finally {
-        $in.Dispose()
-    }
-}
-
-# The Lua app's lines in CSP's log: its own messages ("SotfDlssg: ..."), CSP's
-# "[Lua: App: SOTF DLSS-G]" tag (the NAME in its manifest.ini; "SOTF DLSS-G
-# Camera" in builds before the settings window), and the loading lines that
-# name its folder.
-$LuaAppLinePattern = 'SotfDlssg|\[Lua: App: SOTF DLSS-G( Camera)?\]'
 $MaxSpoofLogs = 20
+$MaxPlayerLines = 4000
+$notes = New-Object System.Collections.Generic.List[string]
+function Note([string]$Line) {
+    $Line = Protect-Text $Line
+    $notes.Add($Line)
+    Write-Host "  $Line"
+}
 
-# All lines of a text file (CSP's log is UTF-8), even while the game has it open.
-function Read-SharedLines([string]$Path) {
+# The text of a file, even while another process has it open for writing.
+function Read-SharedText([string]$Path) {
     $stream = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite, Delete')
     try {
         $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
-        try { return @($reader.ReadToEnd() -split "`r?`n" | Where-Object { $_ -ne '' }) } finally { $reader.Dispose() }
+        try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
     } finally {
         $stream.Dispose()
     }
 }
 
-function Add-File([string]$Source, [string]$Rel, [string]$Staging) {
-    if (Test-Path -LiteralPath $Source -PathType Leaf) {
-        try {
-            Copy-Shared $Source (Join-Path $Staging $Rel)
-            Note "collected $Rel ($((Get-Item -LiteralPath $Source).Length) bytes, from $Source)"
-        } catch {
-            Note "could not read $($Source): $($_.Exception.Message)"
-        }
-    } else {
-        Note "missing: $Source"
+function Write-Staged([string]$Rel, [string]$Text) {
+    $path = Join-Path $staging $Rel
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
+    [System.IO.File]::WriteAllText($path, (Protect-Text $Text), $script:Utf8NoBom)
+}
+
+# A text file into the zip, without personal data.
+function Add-TextFile([string]$Source, [string]$Rel) {
+    if (-not (Test-Path -LiteralPath $Source -PathType Leaf)) { Note "missing: $Source"; return }
+    try {
+        Write-Staged $Rel (Read-SharedText $Source)
+        Note "collected $Rel"
+    } catch {
+        Note "could not read $($Source): $($_.Exception.Message)"
     }
 }
 
 function Get-FileLine([System.IO.FileInfo]$File, [bool]$Hash) {
     $line = '{0,-36} {1,12} {2:yyyy-MM-dd HH:mm}' -f $File.Name, $File.Length, $File.LastWriteTime
-    if ($File.Extension -match '^\.(dll|exe|addon64)$') {
-        $vi = $File.VersionInfo
-        $line += "  [$($vi.ProductName) $($vi.FileVersion)]"
-    }
-    if ($Hash) {
-        try { $line += '  SHA-256 ' + (Get-FileHash -Algorithm SHA256 -LiteralPath $File.FullName).Hash.ToLowerInvariant() } catch { }
-    }
+    if ($File.Extension -match '^\.(dll|exe)$') { $line += "  [$($File.VersionInfo.ProductName) $($File.VersionInfo.FileVersion)]" }
+    if ($Hash) { try { $line += "  SHA-256 $(Get-Sha256OfFile $File.FullName)" } catch { } }
     return $line
 }
 
-# "<script file>:<line>" of an error record, for the FAILED lines.
-function Get-ErrorPlace($ErrorRecord) {
-    $info = $ErrorRecord.InvocationInfo
-    if (-not $info -or -not $info.ScriptName) { return 'unknown line' }
-    return "$(Split-Path -Leaf $info.ScriptName):$($info.ScriptLineNumber)"
+# Each section has its own try: one that fails is noted, and the zip still comes.
+function Invoke-Section([string]$Name, [scriptblock]$Body) {
+    try {
+        & $Body
+    } catch {
+        $info = $_.InvocationInfo
+        Note "FAILED: ${Name}: $($_.Exception.Message) ($(if ($info -and $info.ScriptName) { "$(Split-Path -Leaf $info.ScriptName):$($info.ScriptLineNumber)" }))"
+    }
 }
 
-# Every section has its own try/catch: a section that fails is noted as
-# "FAILED: <section>: <message> (<script>:<line>)", and the other sections,
-# collect-logs.txt and the zip still follow, so that there is always a zip
-# to send.
-function Add-FailureNote([string]$Section, $ErrorRecord) {
-    Note "FAILED: ${Section}: $($ErrorRecord.Exception.Message) ($(Get-ErrorPlace $ErrorRecord))"
+# The graphics lines of Player.log, a long run of the same line once.
+function Add-PlayerLog([string]$Name, [string]$Rel) {
+    $path = [IO.Path]::Combine($SettingsDir, $Name)
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Note "missing: $path"; return }
+    $kept = New-Object System.Collections.Generic.List[string]
+    $last = ''
+    foreach ($line in ((Read-SharedText $path) -split "`r?`n")) {
+        $text = Select-PlayerLogText $line
+        if (-not $text -or $text -eq $last) { continue }
+        $last = $text
+        $kept.Add($text)
+        if ($kept.Count -ge $MaxPlayerLines) { $kept.Add('(more lines left out)'); break }
+    }
+    Write-Staged $Rel ($kept.ToArray() -join "`r`n")
+    Note "wrote $Rel ($($kept.Count) graphics lines of $Name; the rest of it is not in the zip)"
+}
+
+# Of a Windows Error Reporting event only the parts with a known format: the
+# messages also hold the paths of dump and report files.
+function Get-CrashEventText($Event) {
+    $lines = @("=== $($Event.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')) event $($Event.Id) $($Event.ProviderName)")
+    $values = @($Event.Properties | ForEach-Object { "$($_.Value)" } |
+            Where-Object { $_ -match '^(?:[\w.-]{1,60}\.(?:exe|dll)|\d+(?:\.\d+){1,3}|(?:0x)?[0-9a-fA-F]{8,16}|APPCRASH|BEX64|AppHangB1|LiveKernelEvent)$' })
+    return ($lines + ('  ' + ($values -join '  ')))
 }
 
 $code = 0
 $staging = $null
 try {
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    if (-not $OutDir) { $OutDir = $PSScriptRoot }
-    # A full path without "." parts ("<folder>\." is how the .bat files pass theirs).
+    if (-not $OutDir) {
+        $OutDir = [Environment]::GetFolderPath('Desktop')
+        if (-not $OutDir -or -not (Test-DirWritable $OutDir)) { $OutDir = $PSScriptRoot }
+    }
     $OutDir = [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)).TrimEnd('\')
-    $staging = Join-Path $OutDir "sotf-dlssg-logs-$stamp"
+    $staging = Join-Path $OutDir "sotf-dlssg-logs-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
     $zip = "$staging.zip"
     New-Item -ItemType Directory -Path $staging | Out-Null
     Write-Host "collect-logs: collecting into $zip"
-    Note "collect-logs.ps1 at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz') from $PSScriptRoot"
+    Note "collect-logs.ps1, $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
+    if (-not $SettingsDir) { $SettingsDir = [IO.Path]::Combine($env:USERPROFILE, 'AppData\LocalLow\Endnight\SonsOfTheForest') }
 
     $game = $null
-    try {
-        $common = Find-Helper 'dev-common.ps1'
-        if (-not $common) {
-            Note 'dev-common.ps1 not found next to this script or in scripts\; the game folder must be given with -GameDir'
-            if ($GameDir -and (Test-Path -LiteralPath $GameDir -PathType Container)) { $game = (Resolve-Path -LiteralPath $GameDir).ProviderPath }
-        } else {
-            . $common
-            try {
-                $game = Resolve-GameDir $GameDir
-            } catch {
-                Note "game folder not found: $($_.Exception.Message)"
-            }
-        }
-    } catch {
-        Add-FailureNote 'game folder' $_
-    }
-
+    try { $game = Resolve-GameDir $GameDir } catch { Note "game folder not found: $($_.Exception.Message)" }
     if ($game) {
         Note "game folder: $game"
-        $data = Join-Path $game 'sotf-dlssg'
-        try {
+        $data = Join-Path $game $script:SfgDataDirName
+        Invoke-Section 'sotf-dlssg' {
             $logs = Join-Path $data 'logs'
             if (Test-Path -LiteralPath $logs -PathType Container) {
-                foreach ($f in @(Get-ChildItem -LiteralPath $logs -Recurse -File)) {
-                    Add-File $f.FullName ('sotf-dlssg\logs\' + $f.FullName.Substring($logs.Length + 1)) $staging
+                foreach ($f in @(Get-ChildItem -LiteralPath $logs -Recurse -File | Where-Object { $_.Extension -match '^\.(log|txt|json|jsonl)$' })) {
+                    Add-TextFile $f.FullName "sotf-dlssg\logs\$($f.FullName.Substring($logs.Length + 1))"
                 }
             } else {
-                Note "missing: $logs"
+                Note "missing: $logs (the game has not run with sotf-dlssg yet)"
             }
-            Add-File (Join-Path $data 'sotf-dlssg.ini') 'sotf-dlssg\sotf-dlssg.ini' $staging
-            Add-File (Join-Path $data 'install\dev-manifest.json') 'sotf-dlssg\install\dev-manifest.json' $staging
-        } catch {
-            Add-FailureNote 'bridge logs' $_
+            Add-TextFile (Join-Path $data $script:SfgConfigName) "sotf-dlssg\$($script:SfgConfigName)"
+            Add-TextFile (Join-Path $game $script:SfgManifestRel) 'sotf-dlssg\install\manifest.json'
         }
-
-        try {
-            $listing = New-Object System.Collections.Generic.List[string]
-            $listing.Add("game folder $game")
+        Invoke-Section 'game-files.txt' {
+            $listing = @("game folder $game", "RedLoader: $(if (Test-RedLoader $game) { 'installed' } else { 'not found' })", '')
             foreach ($f in @(Get-ChildItem -LiteralPath $game -File -Force | Sort-Object Name)) {
-                $listing.Add((Get-FileLine $f ($f.Extension -ieq '.dll')))
+                $listing += Get-FileLine $f ($f.Extension -ieq '.dll' -and $f.Length -lt 60MB)
             }
-            foreach ($sub in @('sotf-dlssg\sl', 'sotf-dlssg\mfg', 'apps\lua\SotfDlssg', 'dlssg_sm86')) {
+            $own = @("$($script:SfgDataDirName)\$($script:SfgSlDirName)", $script:SfgMfgRelDir, $script:SfgSpoofRelDir | Where-Object { $_ })
+            foreach ($sub in $own) {
+                $listing += @('', "$sub\")
                 $dir = Join-Path $game $sub
-                if (-not (Test-Path -LiteralPath $dir -PathType Container)) { $listing.Add("($sub not present)"); continue }
-                $listing.Add('')
-                $listing.Add("$sub\")
-                foreach ($f in @(Get-ChildItem -LiteralPath $dir -File -Force | Sort-Object Name)) { $listing.Add((Get-FileLine $f $true)) }
+                if (-not (Test-Path -LiteralPath $dir -PathType Container)) { $listing += '(not there)'; continue }
+                foreach ($f in @(Get-ChildItem -LiteralPath $dir -File -Force | Sort-Object Name)) { $listing += Get-FileLine $f $true }
             }
-            [System.IO.File]::WriteAllLines((Join-Path $staging 'game-files.txt'), [string[]]$listing.ToArray())
+            Write-Staged 'game-files.txt' ($listing -join "`r`n")
             Note 'wrote game-files.txt'
-        } catch {
-            Add-FailureNote 'game-files.txt' $_
         }
-
-        # The dlssg_for_sm86 spoof writes one loader and one backend log per run.
-        try {
-            $spoofLogs = Join-Path $game 'dlssg_sm86\logs'
-            if (Test-Path -LiteralPath $spoofLogs -PathType Container) {
-                $jsonl = @(Get-ChildItem -LiteralPath $spoofLogs -File -Filter '*.jsonl' | Sort-Object LastWriteTime -Descending)
-                foreach ($f in @($jsonl | Select-Object -First $MaxSpoofLogs)) { Add-File $f.FullName "dlssg_sm86\logs\$($f.Name)" $staging }
-                if ($jsonl.Count -gt $MaxSpoofLogs) { Note "dlssg_sm86\logs: $($jsonl.Count - $MaxSpoofLogs) older .jsonl files not collected" }
-                if ($jsonl.Count -eq 0) { Note "no .jsonl files in $spoofLogs" }
-            } else {
-                Note "$spoofLogs not present (no dlssg_for_sm86 spoof)"
-            }
-        } catch {
-            Add-FailureNote 'dlssg_for_sm86 logs' $_
+        Invoke-Section 'dlssg_for_sm86 logs' {
+            # Next to the exe, or next to its own version.dll.
+            $dirs = @($game, (Join-Path $game $script:SfgSpoofRelDir) | Select-Object -Unique | ForEach-Object { Join-Path $_ "$($script:SfgSpoofDataDirName)\logs" })
+            $logs = @($dirs | Where-Object { Test-Path -LiteralPath $_ -PathType Container } |
+                    ForEach-Object { Get-ChildItem -LiteralPath $_ -File -Filter '*.jsonl' } | Sort-Object LastWriteTime -Descending)
+            foreach ($f in @($logs | Select-Object -First $MaxSpoofLogs)) { Add-TextFile $f.FullName "dlssg_sm86\$($f.Name)" }
+            if ($logs.Count -eq 0) { Note 'no logs of dlssg_for_sm86 (it is for RTX 20 and RTX 30 only)' }
         }
-
-        # MFG-Unlocker writes its settings next to acs.exe and its log, named
-        # after acs.exe's path, into %TEMP%.
-        try {
-            if (Get-Command Get-MfgOwnFiles -ErrorAction SilentlyContinue) {
-                $mfgFiles = @(Get-MfgOwnFiles $game | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
-                foreach ($f in $mfgFiles) { Add-File $f "mfg-unlocker\$(Split-Path -Leaf $f)" $staging }
-                if ($mfgFiles.Count -eq 0) { Note 'no MFG-Unlocker settings or logs (it is not installed, or has not run)' }
-            }
-        } catch {
-            Add-FailureNote 'MFG-Unlocker files' $_
+        Invoke-Section 'MFG-Unlocker files' {
+            $mfg = @(Get-MfgOwnFiles $game | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+            foreach ($f in $mfg) { Add-TextFile $f "mfg-unlocker\$(Split-Path -Leaf $f)" }
+            if ($mfg.Count -eq 0) { Note 'no files of MFG-Unlocker (it is for RTX 40 only)' }
         }
     }
 
-    # The documents folder may be missing, or on a drive that no longer
-    # exists (Documents moved or redirected): that is noted, not an error.
-    # [IO.Path]::Combine, because Join-Path fails on a drive that does not exist.
-    try {
-        if (-not $AcDocsDir) {
-            $myDocuments = [Environment]::GetFolderPath('MyDocuments')
-            if ($myDocuments) { $AcDocsDir = [IO.Path]::Combine($myDocuments, 'Assetto Corsa') }
-        }
-        if (-not $AcDocsDir) {
-            Note 'documents folder not found: Windows names no Documents folder (pass -AcDocsDir)'
-        } elseif (-not (Test-Path -LiteralPath $AcDocsDir -PathType Container)) {
-            Note "documents folder not found: $AcDocsDir"
+    Invoke-Section 'Player.log' {
+        Add-PlayerLog 'Player.log' 'player-log.txt'
+        Add-PlayerLog 'Player-prev.log' 'player-prev-log.txt'
+    }
+    Invoke-Section 'graphics settings' {
+        $cfg = [IO.Path]::Combine($SettingsDir, 'SonsGameSettings.cfg')
+        if (Test-Path -LiteralPath $cfg -PathType Leaf) {
+            $settings = @(Get-GraphicsSettings (Read-SharedText $cfg))
+            Write-Staged 'graphics-settings.txt' ($settings -join "`r`n")
+            Note "wrote graphics-settings.txt ($($settings.Count) settings; the rest of the file is not in the zip)"
         } else {
-            $docs = [IO.Path]::Combine($AcDocsDir, 'logs')
-            foreach ($f in @('log.txt', 'custom_shaders_patch.log')) {
-                Add-File ([IO.Path]::Combine($docs, $f)) "documents\$f" $staging
-            }
-            # CSP writes the Lua app's lines into its own log; they are also collected on their own.
-            $cspLog = [IO.Path]::Combine($docs, 'custom_shaders_patch.log')
-            if (Test-Path -LiteralPath $cspLog -PathType Leaf) {
-                try {
-                    $appLines = @(Read-SharedLines $cspLog | Where-Object { $_ -match $LuaAppLinePattern })
-                    New-Item -ItemType Directory -Force -Path (Join-Path $staging 'documents') | Out-Null
-                    $out = @("# lines of $cspLog matching '$LuaAppLinePattern' (the CSP Lua app SotfDlssg)") + $appLines
-                    [System.IO.File]::WriteAllLines((Join-Path $staging 'documents\acdlssg-lua-app.txt'), [string[]]$out, (New-Object System.Text.UTF8Encoding $false))
-                    Note "wrote documents\acdlssg-lua-app.txt ($($appLines.Count) lines of the Lua app from $cspLog)"
-                } catch {
-                    Note "could not read $($cspLog): $($_.Exception.Message)"
-                }
-            }
+            Note "missing: $cfg"
         }
-    } catch {
-        Add-FailureNote 'documents' $_
     }
-
-    try {
+    Invoke-Section 'crash-events.txt' {
+        $events = @()
         try {
             $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = @(1000, 1001, 1002); StartTime = (Get-Date).AddDays(-7) } -ErrorAction Stop |
-                    Where-Object { $_.Message -match '(?i)acs\.exe' })
-        } catch {
-            $events = @()
-        }
-        $eventText = @($events | ForEach-Object { "=== $($_.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')) event $($_.Id) $($_.ProviderName)"; $_.Message; '' })
-        if ($eventText.Count -eq 0) { $eventText = @('no Application Error / Windows Error Reporting / hang events naming acs.exe in the last 7 days') }
-        [System.IO.File]::WriteAllLines((Join-Path $staging 'crash-events.txt'), [string[]]$eventText)
+                    Where-Object { $_.Message -and $_.Message.IndexOf($script:SfgGameExe, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 })
+        } catch { }
+        $text = @($events | ForEach-Object { Get-CrashEventText $_ })
+        if ($text.Count -eq 0) { $text = @("no crash of $($script:SfgGameExe) recorded by Windows in the last 7 days") }
+        Write-Staged 'crash-events.txt' ($text -join "`r`n")
         Note "wrote crash-events.txt ($($events.Count) events)"
-    } catch {
-        Add-FailureNote 'crash-events.txt' $_
     }
-
-    try {
-        if ($SkipSysinfo) {
-            Note 'system report skipped (-SkipSysinfo)'
-        } else {
-            $sysinfo = Find-Helper 'collect-sysinfo.ps1'
-            if (-not $sysinfo) {
-                Note 'collect-sysinfo.ps1 not found; no system report'
-            } else {
-                Write-Host 'collect-logs: running collect-sysinfo.ps1 (dxdiag takes up to a minute; wait for "done", the zip is made at the end)'
-                # Straight into the staging folder's sysinfo\, so that nothing
-                # stays next to the script (in <game>\sotf-dlssg\scripts for the
-                # installed copy).
-                $report = Join-Path $staging 'sysinfo'
-                & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $sysinfo -OutDir $report | Out-Host
-                foreach ($f in @('sotf-dlssg-sysinfo.txt', 'dxdiag.txt')) {
-                    $path = Join-Path $report $f
-                    if (Test-Path -LiteralPath $path -PathType Leaf) {
-                        Note "collected sysinfo\$f ($((Get-Item -LiteralPath $path).Length) bytes, from $sysinfo)"
-                    } else {
-                        Note "missing: $path"
-                    }
-                }
-            }
+    if ($SkipSysinfo) {
+        Note 'system.txt skipped (-SkipSysinfo)'
+    } else {
+        Invoke-Section 'system.txt' {
+            Write-Host 'collect-logs: reading the system information; this takes up to a minute'
+            $report = Join-Path $staging 'system.txt'
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'collect-sysinfo.ps1') -OutFile $report | Out-Null
+            if (Test-Path -LiteralPath $report -PathType Leaf) { Note 'wrote system.txt' } else { Note 'FAILED: no system.txt' }
         }
-    } catch {
-        Add-FailureNote 'system report' $_
     }
 
-    [System.IO.File]::WriteAllLines((Join-Path $staging 'collect-logs.txt'), [string[]]$notes.ToArray())
+    [System.IO.File]::WriteAllLines((Join-Path $staging 'collect-logs.txt'), [string[]]$notes.ToArray(), $script:Utf8NoBom)
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [System.IO.Compression.ZipFile]::CreateFromDirectory($staging, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
     Write-Host ''
-    Write-Host "collect-logs: done. Send this file: $zip"
+    Write-Host "collect-logs: done. Attach this file to your report: $zip"
 } catch {
     $code = 1
-    Write-Host "collect-logs: FAILED: $($_.Exception.Message) ($(Get-ErrorPlace $_))"
+    Write-Host "collect-logs: FAILED: $($_.Exception.Message)"
 } finally {
     if ($staging -and (Test-Path -LiteralPath $staging)) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
 }
-# The last line: a double-clicked window stays open until Enter.
-if (-not $NoPause) {
-    $redirected = $true
-    try { $redirected = [Console]::IsInputRedirected } catch { }
-    if (-not $redirected) {
-        try { [void](Read-Host 'Press Enter to exit') } catch { }
-    }
-}
+Wait-BeforeClose $NoPause
 exit $code

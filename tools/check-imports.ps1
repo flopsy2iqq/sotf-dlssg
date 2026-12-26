@@ -1,11 +1,10 @@
 <#
 .SYNOPSIS
-  Fails when a DLL depends on anything outside the allow-list (spec 6.1, 12).
+  Fails when a DLL depends on anything outside the allow-list.
 
 .DESCRIPTION
-  ReShade has no System32 fallback for a ProxyLibrary that fails to load, so
-  sotf-dlssg.dll may only import DLLs that exist on every Windows 10/11
-  x64 installation. This runs "dumpbin /dependents" (found through vswhere)
+  The game does not start when its dxgi.dll cannot load, so sotf-dlssg.dll may
+  only import DLLs that exist on every Windows 10/11 x64 installation. This runs "dumpbin /dependents" (found through vswhere)
   and checks both normal and delay-load dependencies. The allow-list lives in
   dev-common.ps1, whose Test-BridgeDll (used by dev-install.ps1) reads the
   import directories itself. CMake registers this script as the "imports"
