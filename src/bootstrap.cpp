@@ -6,25 +6,22 @@
 #include <atomic>
 #include <cstdio>
 #include <mutex>
-#include <optional>
 #include <string>
 #include <vector>
 
 #include "adapter_caps.h"
-#include "camera_channel.h"
+#include "fg_shared.h"
 #include "gpu_info.h"
 #include "internal_call.h"
 #include "log.h"
 #include "mfg_loader.h"
 #include "module_version.h"
 #include "nvpresent.h"
-#include "spoof_loader.h"
-#include "panel_control.h"
-#include "panel_status.h"
+#include "probe.h"
 #include "smooth_motion.h"
+#include "spoof_loader.h"
 #include "streamline_runtime.h"
 #include "system_dxgi.h"
-#include "triple_diag.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -100,8 +97,6 @@ const char* LevelName(LogLevel level) {
     }
     return "?";
 }
-
-std::string Opt(const std::optional<long long>& v) { return v ? std::to_string(*v) : std::string("unset"); }
 
 bool SamePathNoCase(const std::wstring& a, const std::wstring& b) {
     return !a.empty() && CompareStringOrdinal(a.c_str(), static_cast<int>(a.size()), b.c_str(),
@@ -196,7 +191,7 @@ std::vector<AdapterId> LogAdapters() {
              (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) ? ", software" : "",
              static_cast<unsigned long long>(d.DedicatedVideoMemory / (1024 * 1024)), driver.c_str());
         // Hybrid (Optimus) diagnostics, for the log only: decisions use the
-        // LUID of CSP's device, never an adapter's position or its outputs.
+        // LUID of the game's device, never an adapter's position or its outputs.
         UINT outputs = 0;
         for (ComPtr<IDXGIOutput> o; outputs < 64 && SUCCEEDED(adapter->EnumOutputs(outputs, &o)); o.Reset()) ++outputs;
         LOGI("adapter %u D3DKMT: %s", i, AdapterKmtText(QueryAdapterKmt(d.AdapterLuid), outputs).c_str());
@@ -210,63 +205,23 @@ std::vector<AdapterId> LogAdapters() {
 }
 
 void LogCompatInputs(const CompatInputs& c) {
-    LOGI("compat: dxgi_tweaks.ini OLD_SWAPCHAIN=%s EXCLUSIVE_FULLSCREEN=%s ALLOW_STRETCHING=%s [HDR] ENABLED=%s",
-         Opt(c.old_swapchain).c_str(), Opt(c.exclusive_fullscreen).c_str(), Opt(c.allow_stretching).c_str(),
-         Opt(c.hdr_enabled).c_str());
-    LOGI("compat: graphics_adjustments.ini [FSR] ACTIVE=%s OLD_IMPLEMENTATION=%s", Opt(c.fsr_active).c_str(),
-         Opt(c.fsr_old_implementation).c_str());
-    // Review finding B-6: CSP's DLSS needs Extra FX, and in triple-screen
-    // mode its "Allow in triple" too.
-    LOGI("compat: extra_fx.ini [BASIC] ENABLED=%s ALLOW_IN_TRIPLE=%s (CSP's DLSS needs Extra FX on, and in "
-         "triple-screen mode ALLOW_IN_TRIPLE=1)",
-         Opt(c.extra_fx_enabled).c_str(), Opt(c.extra_fx_allow_in_triple).c_str());
-    LOGI("compat: video.ini AASAMPLES=%s WIDTH=%s HEIGHT=%s [CAMERA] MODE=%s", Opt(c.aasamples).c_str(),
-         Opt(c.video_width).c_str(), Opt(c.video_height).c_str(),
-         c.camera_mode ? c.camera_mode->c_str() : "unset");
     LOGI("compat: HAGS registry fallback (HwSchMode) %s, used only when D3DKMT cannot answer for the render "
          "adapter; DLSS 5 Bridge %s, renodx-dlss5.addon64 %s",
          c.hags_on ? "on" : "off", c.dlss5_bridge_loaded ? (c.dlss5_bridge_file + " loaded").c_str() : "not loaded",
          c.renodx_dlss5_loaded ? "loaded" : "not loaded");
 }
 
-// Spec 6.9: the panel's sections exist even when the bridge is disabled, so
-// that the window can say why it does nothing.
-void SetUpPanel(const BootstrapState& s) {
-    PanelStatusChannel& status = PanelStatusChannel::Get();
-    std::string err;
-    if (!status.Create(&err)) {
-        LOGW("panel: %s; the in-game panel gets no status", err.c_str());
-        return;
-    }
-    if (!status.Owned()) {
-        LOGI("panel: %s belongs to the bridge of process %u; this process publishes no status and reads no panel "
-             "request",
-             ToUtf8(status.SectionName()).c_str(), status.ForeignOwner());
-        return;
-    }
-    PanelControlChannel& control = PanelControlChannel::Get();
-    if (!control.Create(&err)) LOGW("panel: %s; panel requests are not read", err.c_str());
-    const Config& c = s.config;
-    const std::string hotkey = HotkeyText(c.hotkey);
+// What the settings row shows until a swap chain is decided on, or for good
+// when the bridge does not start.
+void PublishBootstrap(const BootstrapState& s) {
     const std::string reason = s.possible ? std::string("waiting for the game's swap chain") : s.reason;
-    status.Update([&](StatusLayout& st) {
-        st.bridgeState = s.possible ? kPanelNotLoaded : kPanelPassThrough;
-        st.mode = s.mode == BridgeMode::Standalone ? kPanelModeStandalone : kPanelModeReShade;
-        st.fgUserOn = c.start_with_fg ? 1u : 0u;
-        st.startWithFg = c.start_with_fg ? 1u : 0u;
-        st.cameraFlipHandedness = c.camera_flip_handedness ? 1u : 0u;
-        st.cameraNegateSide = c.camera_negate_side ? 1u : 0u;
-        st.spoofLoaded = s.spoof_panel;
-        st.rtx40 = s.predicted_rtx40 ? 1u : 0u;
-        st.mfgUnlockerLoaded = s.mfg_loaded ? 1u : 0u;
-        st.driverWarning = DriverNotesPanelCode(s.driver_notes);
-        CopyText(st.warning, DriverNotesPanelText(s.driver_notes));
-        CopyText(st.hotkey, hotkey);
-        CopyText(st.reason, reason);
-        CopyText(st.stateReason, reason);
+    FgShared::Get().Update([&](FgStatus& st) {
+        st.availability = s.possible ? FgAvailability::NotDecided : FgAvailability::PassThrough;
+        st.fgUserOn = s.config.start_with_fg;
+        st.multRequested = s.config.fg_multiplier;
+        st.reason = reason;
+        st.stateReason = reason;
     });
-    LOGI("panel: status section %s and control section %s ready", ToUtf8(status.SectionName()).c_str(),
-         ToUtf8(control.SectionName()).c_str());
 }
 
 void Run(BootstrapState* s) {
@@ -305,18 +260,12 @@ void Run(BootstrapState* s) {
         LOGI("version.dll loaded from %s, version %s", ToUtf8(ModuleFileName(version)).c_str(),
              ModuleVersionText(version).c_str());
     // By full path: System32's dxgi.dll is loaded as well. In standalone mode
-    // the game folder's dxgi.dll is this bridge. CSP is dwrite.dll.
+    // the game folder's dxgi.dll is this bridge.
     const HMODULE gameDxgi = s->game_dir.empty() ? nullptr : GetModuleHandleW((s->game_dir + L"\\dxgi.dll").c_str());
     LOGI("%s", GameFolderDxgiLine(gameDxgi != nullptr, gameDxgi != nullptr && gameDxgi == bridge,
                                   gameDxgi ? ToUtf8(ModuleFileName(gameDxgi)) : std::string(),
                                   gameDxgi ? ModuleVersionText(gameDxgi) : std::string())
                    .c_str());
-    const HMODULE csp = s->game_dir.empty() ? nullptr : GetModuleHandleW((s->game_dir + L"\\dwrite.dll").c_str());
-    if (csp) {
-        LOGI("CSP: %s, version %s", ToUtf8(ModuleFileName(csp)).c_str(), ModuleVersionText(csp).c_str());
-    } else {
-        LOGI("CSP: dwrite.dll is not loaded from the game folder");
-    }
     LOGI("data dir: %s", ToUtf8(s->data_dir).c_str());
     if (keptPrevious) LOGI("the previous log was kept as %s", ToUtf8(prevLogPath).c_str());
 
@@ -331,116 +280,74 @@ void Run(BootstrapState* s) {
          c.tag_without_fg ? 1 : 0,
          c.fg_vram_headroom_auto ? "auto" : std::to_string(c.fg_vram_headroom_mib).c_str(),
          c.spoof_load_any ? 1 : 0, c.fg_multiplier, c.mfg_unlocker ? 1 : 0);
-    LOGI("config: [debug] triple_diag=%d [experimental] triple_fg=%d", c.triple_diag ? 1 : 0, c.triple_fg ? 1 : 0);
+    LOGI("config: pause_in_menus=%d hudless=%d flip_inputs=%d settings_row=%d [debug] probe=%d", c.pause_in_menus ? 1 : 0,
+         c.hudless ? 1 : 0, c.flip_inputs ? 1 : 0, c.settings_row ? 1 : 0, c.probe ? 1 : 0);
     for (const auto& w : c.warnings) LOGW("config: %s", w.c_str());
 
     const PredictedAdapter renderAdapter = PredictRenderAdapter(LogAdapters());
     const GpuArch renderArch =
         renderAdapter.known ? ArchFromIds(renderAdapter.vendor, renderAdapter.device) : GpuArch::Unknown;
-    s->predicted_rtx40 = renderArch == GpuArch::Ada;
-
-    s->docs_ac_dir = DocumentsAcDir();
     LOGI("game dir: %s", ToUtf8(s->game_dir).c_str());
-    LOGI("documents dir: %s", s->docs_ac_dir.empty() ? "(not found)" : ToUtf8(s->docs_ac_dir).c_str());
-    s->compat = ReadCompatInputs(s->game_dir, s->docs_ac_dir);
-    s->compat.triple_diag = c.triple_diag;
-    s->compat.triple_fg = c.triple_fg;
+    s->compat = ReadCompatInputs();
     LogCompatInputs(s->compat);
-    if (c.triple_fg) {
-        if (c.triple_diag) {
-            LOGI("triple-fg: [experimental] triple_fg=1, but [debug] triple_diag=1 wins: frame generation stays off "
-                 "while the diagnostics run");
-        } else if (TripleFgActive(c.triple_fg, c.triple_diag, s->compat.camera_mode)) {
-            LOGI("triple-fg: [experimental] triple_fg=1 in triple-screen mode: if the bridge proxies the game's swap "
-                 "chain, frame generation runs in the single view and in the triple view of flat, symmetric "
-                 "screens (experimental)");
-        } else {
-            LOGI("triple-fg: [experimental] triple_fg=1, but video.ini [CAMERA] MODE is %s, not TRIPLE: nothing to do",
-                 s->compat.camera_mode ? s->compat.camera_mode->c_str() : "unset");
-        }
-    }
-    if (c.triple_diag) {
-        if (TripleDiagActive(c.triple_diag, s->compat.camera_mode)) {
-            // Before the swap chain is decided on (review finding B-7): the
-            // presenter's "triple-diag: on" says that it was proxied.
-            LOGI("triple-diag: [debug] triple_diag=1 in triple-screen mode: if the bridge proxies the game's swap "
-                 "chain, it keeps frame generation off and logs CSP's DLSS evaluates (\"triple-diag: on\" below)");
-        } else {
-            LOGI("triple-diag: [debug] triple_diag=1, but video.ini [CAMERA] MODE is %s, not TRIPLE: nothing to log",
-                 s->compat.camera_mode ? s->compat.camera_mode->c_str() : "unset");
-        }
-    }
-    // In VR the bridge starts nothing (Streamline, MFG-Unlocker, the camera
-    // section), as when it is disabled.
-    const BridgeStart plan = PlanBridgeStart(c.enabled, s->compat);
-    if (plan.vr) LOGI("bridge: stays off for this session: %s", plan.reason.c_str());
+    const std::wstring commandLine = GetCommandLineW() ? GetCommandLineW() : L"";
+    const BridgeStart plan = PlanBridgeStart(c.enabled, IsHeadless(exe, commandLine));
+    s->started = plan.start;
+    if (!plan.start && c.enabled) LOGI("bridge: stays off for this session: %s", plan.reason.c_str());
 
-    // Spoof: dlssg_for_sm86's version.dll next to acs.exe (spec 10). On
-    // Windows 11 25H2 the process can bind VERSION.dll to System32 before
-    // acs.exe's own import; then the pinned spoof is loaded here, before slInit.
-    // A game-folder version.dll is identified first (issue 2): the pinned
-    // spoof by its hash, a copy of MFG-Unlocker by its export, else unknown.
+    // Spoof: dlssg_for_sm86, from the installer's sotf-dlssg\\spoof or a copy
+    // the user put next to the game's exe, loaded before slInit. RedLoader's
+    // version.dll in the game folder is never touched.
     {
         SpoofInputs si;
         si.allow_any = s->config.spoof_load_any;
-        const std::wstring gameFile = s->game_dir + L"\\version.dll";
-        if (const HMODULE version = GetModuleHandleW(L"version.dll")) {
-            si.version_loaded = true;
-            si.loaded_path = ModuleFileName(version);
-            si.loaded_from_game_dir = SamePathNoCase(ParentDir(si.loaded_path), s->game_dir);
-            if (si.loaded_from_game_dir) {
-                si.loaded_is_mfg = GetProcAddress(version, kMfgQueryExport) != nullptr;
-                std::string hashErr;
-                if (!Sha256File(si.loaded_path, &si.loaded_sha256, &hashErr))
-                    LOGW("spoof: could not hash %s: %s", ToUtf8(si.loaded_path).c_str(), hashErr.c_str());
-            }
-        }
-        si.game_file_exists = GetFileAttributesW(gameFile.c_str()) != INVALID_FILE_ATTRIBUTES;
-        if (si.game_file_exists && !si.loaded_from_game_dir) {
+        const auto hashOf = [](const std::wstring& path, std::string* sha) {
             std::string hashErr;
-            if (!Sha256File(gameFile, &si.game_file_sha256, &hashErr))
-                LOGW("spoof: could not hash %s: %s", ToUtf8(gameFile).c_str(), hashErr.c_str());
+            if (!Sha256File(path, sha, &hashErr))
+                LOGW("spoof: could not hash %s: %s", ToUtf8(path).c_str(), hashErr.c_str());
+        };
+        const std::wstring gameFile = s->game_dir + L"\\version.dll";
+        const std::wstring ownFile = SpoofPath(s->data_dir);
+        si.game_loaded = !s->game_dir.empty() && GetModuleHandleW(gameFile.c_str()) != nullptr;
+        if (si.game_loaded) {
+            hashOf(gameFile, &si.game_loaded_sha256);
+        } else if (FileExists(gameFile)) {
+            si.game_exists = true;
+            hashOf(gameFile, &si.game_sha256);
+        }
+        if (FileExists(ownFile)) {
+            si.own_exists = true;
+            hashOf(ownFile, &si.own_sha256);
             std::string probeErr;
-            si.game_file_is_mfg = FileExportsName(gameFile, kMfgQueryExport, &probeErr);
+            si.own_is_mfg = FileExportsName(ownFile, kMfgQueryExport, &probeErr);
             if (!probeErr.empty())
-                LOGW("spoof: could not read the exports of %s: %s", ToUtf8(gameFile).c_str(), probeErr.c_str());
+                LOGW("spoof: could not read the exports of %s: %s", ToUtf8(ownFile).c_str(), probeErr.c_str());
         }
         const SpoofDecision d = DecideSpoof(si);
-        switch (d.action) {
-            case SpoofAction::AlreadyLoaded:
+        const bool load = d.action == SpoofAction::LoadOwn || d.action == SpoofAction::LoadGameFolder;
+        if (d.action == SpoofAction::Refused) {
+            LOGW("spoof: %s", d.reason.c_str());
+        } else {
+            LOGI("spoof: %s%s", d.reason.c_str(),
+                 load && !plan.start ? ("; not loaded: " + plan.reason).c_str() : "");
+        }
+        s->spoof_loaded = d.action == SpoofAction::AlreadyLoaded;
+        if (load && plan.start) {
+            const std::wstring& file = d.action == SpoofAction::LoadOwn ? ownFile : gameFile;
+            std::string loadErr;
+            if (LoadSpoofModule(file, &loadErr)) {
                 s->spoof_loaded = true;
-                s->spoof_panel = SpoofPanelCode(d);
-                LOGI("spoof: %s", d.reason.c_str());
-                break;
-            case SpoofAction::NotPresent:
-            case SpoofAction::NotTheSpoof:
-                LOGI("spoof: %s", d.reason.c_str());
-                break;
-            case SpoofAction::Refused:
-                LOGW("spoof: %s", d.reason.c_str());
-                break;
-            case SpoofAction::LoadExplicitly:
-                if (!plan.start) {
-                    LOGI("spoof: %s; not done: %s", d.reason.c_str(), plan.reason.c_str());
-                    break;
-                }
-                LOGI("spoof: %s", d.reason.c_str());
-                std::string loadErr;
-                if (LoadSpoofModule(gameFile, &loadErr)) {
-                    s->spoof_loaded = true;
-                    s->spoof_panel = SpoofPanelCode(d);
-                    LOGI("spoof: loaded %s explicitly", ToUtf8(gameFile).c_str());
-                } else {
-                    LOGW("spoof: loading %s failed: %s", ToUtf8(gameFile).c_str(), loadErr.c_str());
-                }
-                break;
+                LOGI("spoof: loaded %s", ToUtf8(file).c_str());
+            } else {
+                LOGW("spoof: loading %s failed: %s", ToUtf8(file).c_str(), loadErr.c_str());
+            }
         }
     }
 
     // MFG-Unlocker on an RTX 40: the pinned copy the installer put into
     // data_dir\mfg, by full path, before NVAPI and Streamline's interposer
-    // are loaded, so that it sees sl.dlss_g and nvngx_dlssg arrive. Never in VR.
-    if (plan.vr) {
+    // are loaded, so that it sees sl.dlss_g and nvngx_dlssg arrive.
+    if (c.enabled && !plan.start) {
         LOGI("mfg-unlocker: not loaded: %s", plan.reason.c_str());
     } else {
         MfgInputs mi;
@@ -457,7 +364,6 @@ void Run(BootstrapState* s) {
         mi.render_arch = renderArch;
         mi.render_adapter = renderAdapter.name;
         mi.spoof_loaded = s->spoof_loaded;
-        mi.spoof_unidentified = s->spoof_panel == kPanelSpoofUnidentified;
         mi.other_copy_loaded = FindLoadedMfgCopy(&mi.other_copy_path);
         const MfgDecision d = DecideMfg(mi);
         switch (d.action) {
@@ -507,22 +413,15 @@ void Run(BootstrapState* s) {
     }
     s->driver_notes = DriverProfileNotes(s->driver_profile, dpc);
     LogDriverProfile(s->driver_profile, s->driver_notes);
-    // What the Smooth Motion reason says (compat rule 0, review finding B-10).
+    // What the Smooth Motion reason says (compat rule 1).
     s->compat.sm_profile = ToUtf8(s->driver_profile.app_profile);
     s->compat.sm_profile_foreign =
         IsForeignPredefinedProfile(s->driver_profile.app_profile, s->driver_profile.app_profile_predefined);
     s->compat.sm_dx11_excluded = SmoothMotionDx11Excluded(s->driver_profile);
 
-    // Streamline is loaded only for an enabled bridge outside VR: disabled
-    // means the game runs as without the mod.
+    // Streamline is loaded only for an enabled bridge: disabled means the game
+    // runs as without the mod.
     if (plan.start) {
-        // Spec 6.6: the camera section exists before CSP's Lua app opens it.
-        std::string camErr;
-        if (CameraChannel::Get().Create(&camErr)) {
-            LOGI("camera: section %s created", ToUtf8(CameraChannel::Get().SectionName()).c_str());
-        } else {
-            LOGW("camera: %s; DLSS-G gets no camera", camErr.c_str());
-        }
         const std::wstring slDir = s->data_dir + L"\\sl";
         s->streamline_ok = StreamlineRuntime::Get().Init(slDir, s->data_dir + L"\\logs", &s->streamline_error);
         if (s->streamline_ok) {
@@ -531,7 +430,7 @@ void Run(BootstrapState* s) {
             LOGW("Streamline: not available: %s", s->streamline_error.c_str());
         }
     } else {
-        s->streamline_error = plan.vr ? "not loaded: VR" : "not loaded: the bridge is disabled";
+        s->streamline_error = "not loaded: " + plan.reason;
         LOGI("Streamline: %s", s->streamline_error.c_str());
     }
 
@@ -546,7 +445,8 @@ void Run(BootstrapState* s) {
     } else {
         LOGI("bridge: not possible: %s", s->reason.c_str());
     }
-    SetUpPanel(*s);
+    PublishBootstrap(*s);
+    if (s->config.probe) Probe::Get().Start();
 }
 
 }  // namespace
@@ -562,21 +462,33 @@ BridgeMode BridgeModeFromPath(const std::wstring& modulePath) {
 
 const char* BridgeModeName(BridgeMode mode) { return mode == BridgeMode::Standalone ? "standalone" : "proxy"; }
 
-BridgeStart PlanBridgeStart(bool enabled, const CompatInputs& compat) {
+bool IsHeadless(const std::wstring& exePath, const std::wstring& commandLine) {
+    const auto lower = [](std::wstring s) {
+        for (wchar_t& c : s)
+            if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
+        return s;
+    };
+    const size_t sep = exePath.find_last_of(L"\\/");
+    const std::wstring file = lower(sep == std::wstring::npos ? exePath : exePath.substr(sep + 1));
+    const std::wstring args = lower(commandLine);
+    return file == L"sonsoftheforestds.exe" || args.find(L"-batchmode") != std::wstring::npos ||
+           args.find(L"-nographics") != std::wstring::npos;
+}
+
+BridgeStart PlanBridgeStart(bool enabled, bool headless) {
     BridgeStart b;
     if (!enabled) {
         b.reason = "disabled in sotf-dlssg.ini";
-        return b;
+    } else if (headless) {
+        b.reason = "a dedicated server or a game without graphics";
     }
-    b.reason = VrRefusal(compat.camera_mode);
-    b.vr = !b.reason.empty();
-    b.start = !b.vr;
+    b.start = b.reason.empty();
     return b;
 }
 
 std::string BannerLine() {
     return std::string("sotf-dlssg ") + SFG_VERSION +
-           " (DLSS Frame Generation 2X/3X/4X and Reflex through NVIDIA Streamline for Assetto Corsa with CSP)";
+           " (DLSS Frame Generation 2X/3X/4X and Reflex through NVIDIA Streamline for Sons Of The Forest)";
 }
 
 std::string GameFolderDxgiLine(bool loaded, bool isThisBridge, const std::string& path, const std::string& version) {

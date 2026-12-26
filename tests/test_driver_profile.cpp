@@ -10,7 +10,6 @@
 #include "driver_profile.h"
 #include "fg_policy.h"
 #include "ngx_hook.h"
-#include "panel_status.h"
 #include "test_framework.h"
 
 using namespace sfg;
@@ -83,8 +82,6 @@ TEST(DriverProfile_NoNotesForAnEmptyReport) {
     DriverProfileReport failed;
     failed.error = "nvapi64.dll not found";
     CHECK(DriverProfileNotes(failed, DriverProfileContext()).empty());
-    CHECK_EQ(DriverNotesPanelCode({}), 0u);
-    CHECK_EQ(DriverNotesPanelText({}), std::string());
 }
 
 // NGX_DLSSG_MODE = NGX_DLSSG_MODE_OFF stays a warning, in either profile.
@@ -174,7 +171,7 @@ TEST(DriverProfile_TheFgOverrideIsInheritedAndOnlyAWarningForTheAddOns) {
 TEST(DriverProfile_TheNvidiaAppsGlobalOverridesGiveOneNote) {
     DriverProfileReport r;
     r.nvapi_ok = true;
-    r.app_profile = L"Assetto Corsa";
+    r.app_profile = L"Sons Of The Forest";
     r.dlssg_mode_app = Set(0);
     r.dlssg_mode_base = Set(2);
     r.sl_override_app = Set(0);
@@ -182,19 +179,16 @@ TEST(DriverProfile_TheNvidiaAppsGlobalOverridesGiveOneNote) {
     r.fg_override_base = Set(1);
     const auto notes = DriverProfileNotes(r, DriverProfileContext());
     CHECK(notes == std::vector<DriverProfileNote>{Note(kOverrideNote)});
-    CHECK_EQ(DriverNotesPanelCode(notes), 2u);
-    CHECK_EQ(DriverNotesPanelText(notes), std::string(kOverrideNote));
 
     DriverProfileContext mfg;
     mfg.pinned_dlssg_user = "MFG-Unlocker";
     const auto warned = DriverProfileNotes(r, mfg);
     CHECK(warned == std::vector<DriverProfileNote>{Warning(FgWarning("global", 1, "MFG-Unlocker"))});
-    CHECK_EQ(DriverNotesPanelCode(warned), 1u);
 }
 
 // Warnings come first, and the panel shows the first warning; a note only
-// when there is no warning (StatusLayout::driverWarning 1 or 2).
-TEST(DriverProfile_WarningsComeFirstAndThePanelShowsTheFirstOne) {
+
+TEST(DriverProfile_WarningsComeFirst) {
     DriverProfileReport r;
     r.nvapi_ok = true;
     r.sl_override_app = Set(0);
@@ -202,24 +196,6 @@ TEST(DriverProfile_WarningsComeFirstAndThePanelShowsTheFirstOne) {
     r.dlssg_mode_base = Set(kNgxDlssgModeOff);  // a warning
     const auto notes = DriverProfileNotes(r, DriverProfileContext());
     CHECK(notes == (std::vector<DriverProfileNote>{Warning(kDlssgGlobal), Note(kOverrideNote)}));
-    CHECK_EQ(DriverNotesPanelCode(notes), 1u);
-    CHECK_EQ(DriverNotesPanelText(notes), std::string(kDlssgGlobal));
-    CHECK_EQ(DriverNotesPanelCode({Note("n1"), Note("n2")}), 2u);
-    CHECK_EQ(DriverNotesPanelText({Note("n1"), Note("n2")}), std::string("n1"));
-    CHECK_EQ(DriverNotesPanelText({Note("n1"), Warning("w1")}), std::string("w1"));
-    static_assert(static_cast<uint32_t>(DriverNoteKind::Warning) == kPanelDriverWarning);
-    static_assert(static_cast<uint32_t>(DriverNoteKind::Note) == kPanelDriverNote);
-}
-
-// Every text fits the panel's warning field whole. The override settings
-// hold small values (0 to 3), so one digit is the realistic width.
-TEST(DriverProfile_EveryTextFitsThePanelsWarningField) {
-    std::vector<std::string> texts = {kDlssgApp, kDlssgGlobal, kOverrideNote, SlWarning("global", 9),
-                                      FgWarning("global", 9, "dlssg_for_sm86"), FgWarning("global", 9, "MFG-Unlocker")};
-    for (const auto& t : texts) {
-        if (t.size() >= kPanelReasonChars) std::printf("  %zu characters: %s\n", t.size(), t.c_str());
-        CHECK(t.size() < kPanelReasonChars);
-    }
 }
 
 // The "DLSS-G provider" line (GitHub issue 10): NGX's cache copy of the
@@ -234,9 +210,9 @@ TEST(DlssgProvider_TheKindOfEveryDlssgFile) {
     CHECK(NgxClassifyDlssgFile(
               L"C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\nv_dispi.inf_amd64_20f49c6eb5c9b39b\\nvngx_dlssg.dll") ==
           NgxDlssgFile::DriverStore);
-    CHECK(NgxClassifyDlssgFile(L"D:\\Steam\\steamapps\\common\\assettocorsa\\sotf-dlssg\\sl\\nvngx_dlssg.dll") ==
+    CHECK(NgxClassifyDlssgFile(L"D:\\Steam\\steamapps\\common\\Sons Of The Forest\\sotf-dlssg\\sl\\nvngx_dlssg.dll") ==
           NgxDlssgFile::Dll);
-    CHECK(NgxClassifyDlssgFile(L"D:\\Steam\\steamapps\\common\\assettocorsa\\sotf-dlssg\\sl\\NVNGX_DLSSG.DLL") ==
+    CHECK(NgxClassifyDlssgFile(L"D:\\Steam\\steamapps\\common\\Sons Of The Forest\\sotf-dlssg\\sl\\NVNGX_DLSSG.DLL") ==
           NgxDlssgFile::Dll);
     // The DLSS (super resolution) cache, other NGX modules and look-alikes are none.
     CHECK(NgxClassifyDlssgFile(L"C:\\ProgramData\\NVIDIA\\NGX\\models\\dlss\\versions\\20316673\\files\\160_E658703.bin") ==
@@ -336,7 +312,7 @@ TEST(DriverProfile_SettingTextShortensLongStrings) {
 TEST(DriverProfile_SmoothMotionDx11ExcludedComesFromTheValueInEffect) {
     DriverProfileReport r;
     r.nvapi_ok = true;
-    r.app_profile = L"Assetto Corsa";
+    r.app_profile = L"Sons Of The Forest";
     CHECK(!SmoothMotionDx11Excluded(r));  // set nowhere: 7
     r.smooth_motion_apis_base = Set(5);
     CHECK(SmoothMotionDx11Excluded(r));  // the global 5
@@ -346,7 +322,7 @@ TEST(DriverProfile_SmoothMotionDx11ExcludedComesFromTheValueInEffect) {
     CHECK(SmoothMotionDx11Excluded(r));  // what install.bat writes
     r.app_profile.clear();
     CHECK(!SmoothMotionDx11Excluded(r));  // no profile holds the exe
-    r.app_profile = L"Assetto Corsa";
+    r.app_profile = L"Sons Of The Forest";
     r.nvapi_ok = false;
     CHECK(!SmoothMotionDx11Excluded(r));  // the settings could not be read
 }
@@ -355,12 +331,12 @@ TEST(DriverProfile_ReadsThisMachinesDriver) {
     wchar_t exe[MAX_PATH] = {};
     REQUIRE(GetModuleFileNameW(nullptr, exe, MAX_PATH) > 0);
     const DriverProfileReport self = ReadDriverProfile(exe);
-    const DriverProfileReport acs = ReadDriverProfile(L"acs.exe");
+    const DriverProfileReport acs = ReadDriverProfile(L"SonsOfTheForest.exe");
     // Production passes the host exe's full path; the file need not exist.
-    const DriverProfileReport acsPath = ReadDriverProfile(L"C:\\Games\\assettocorsa\\acs.exe");
+    const DriverProfileReport acsPath = ReadDriverProfile(L"C:\\Games\\Sons Of The Forest\\SonsOfTheForest.exe");
     Print("test exe", self);
-    Print("acs.exe", acs);
-    Print("C:\\Games\\assettocorsa\\acs.exe", acsPath);
+    Print("SonsOfTheForest.exe", acs);
+    Print("C:\\Games\\Sons Of The Forest\\SonsOfTheForest.exe", acsPath);
     if (!SystemHasNvapi()) {
         std::printf("  no System32\\nvapi64.dll: expecting nvapi_ok=false\n");
         CHECK(!self.nvapi_ok && !self.error.empty());
@@ -373,19 +349,19 @@ TEST(DriverProfile_ReadsThisMachinesDriver) {
     CHECK(acs.error.empty());
     CHECK(acsPath.nvapi_ok);
     // Both FindApplicationByName outcomes are exercised: the test exe has no
-    // profile, and NVIDIA's drivers ship one for Assetto Corsa's acs.exe.
+    // profile, and NVIDIA's drivers ship one for Sons Of The Forest's SonsOfTheForest.exe.
     CHECK(self.app_profile.empty());
     CHECK(!acsPath.app_profile.empty());
-    // Review finding A-1: NVIDIA's own "Assetto Corsa" profile is a predefined
-    // one; a bare acs.exe may get another game's.
-    std::printf("  predefined: acs.exe '%s' %d; the full path '%s' %d\n", Utf8(acs.app_profile).c_str(),
+    // Review finding A-1: NVIDIA's own "Sons Of The Forest" profile is a predefined
+    // one; a bare SonsOfTheForest.exe may get another game's.
+    std::printf("  predefined: SonsOfTheForest.exe '%s' %d; the full path '%s' %d\n", Utf8(acs.app_profile).c_str(),
                 acs.app_profile_predefined ? 1 : 0, Utf8(acsPath.app_profile).c_str(),
                 acsPath.app_profile_predefined ? 1 : 0);
-    if (acsPath.app_profile == L"Assetto Corsa") CHECK(acsPath.app_profile_predefined);
-    // Diagnostics (GitHub issue 10): the settings of acs.exe's profile and the
+    if (acsPath.app_profile == L"Sons Of The Forest") CHECK(acsPath.app_profile_predefined);
+    // Diagnostics (GitHub issue 10): the settings of SonsOfTheForest.exe's profile and the
     // global profile's non-default ones are listed; the test exe has no app
     // profile, so none of an app profile.
-    std::printf("  acs.exe: %zu app profile settings, %zu non-default global ones\n", acsPath.app_settings.size(),
+    std::printf("  SonsOfTheForest.exe: %zu app profile settings, %zu non-default global ones\n", acsPath.app_settings.size(),
                 acsPath.base_settings.size());
     for (const DrsSetting& s : acsPath.app_settings) std::printf("    app %s\n", DrsSettingText(s).c_str());
     for (const DrsSetting& s : acsPath.base_settings) std::printf("    global %s\n", DrsSettingText(s).c_str());

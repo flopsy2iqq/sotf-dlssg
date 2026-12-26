@@ -19,8 +19,8 @@ namespace sfg {
 // What the presenter knows about one frame when it decides whether the frame
 // is presented with DLSS-G (spec 7 step 5.4).
 struct FgGateInputs {
-    bool userOn = false;       // start_with_fg, then the hotkey and the panel
-    std::string userSource;    // what set userOn last: "start_with_fg", "hotkey" or "panel" (empty: unknown)
+    bool userOn = false;       // start_with_fg, then the hotkey and the settings row
+    std::string userSource;    // what set userOn last: "start_with_fg", "hotkey" or "settings menu" (empty: unknown)
     bool supported = false;    // slIsFeatureSupported and the DLSS-G functions resolved
     std::string stateFailure;  // non-empty: slDLSSGGetState reported this failure status
     bool stalled = false;      // stalled mode (spec 6.4)
@@ -31,26 +31,17 @@ struct FgGateInputs {
     std::string captureReason;  // why there is none, or why the frame is forced off
     bool forcedOff = false;     // capture slot recreated or DLSS feature re-created this frame
     bool mvScaleMissing = false;  // NGX reported no MV.Scale (0)
-    bool cameraOk = false;        // CameraChannel::Read returned Ok
+    bool cameraOk = false;        // the evaluate took a camera record (CameraRing::Take)
     std::string cameraReason;     // why not
-    bool cameraFresh = false;     // CameraLatch said fresh (spec 6.6)
-    uint32_t cameraFlags = 0;     // CameraFlags of the snapshot
+    std::string pauseReason;      // non-empty: pause_in_menus holds DLSS-G off (PauseRules)
     bool constantsOk = false;     // BuildFrameConstants returned true
     std::string constantsWhy;     // its why otherwise
     std::string vramRefusal;      // non-empty: the video memory guard keeps DLSS-G off
-    bool tripleDiag = false;      // the triple-screen diagnostics run (triple_diag.h)
-    bool tripleFg = false;        // experimental triple-screen frame generation (TripleFgActive)
 };
 
-// Why DLSS-G stays off while the triple-screen diagnostics run.
-constexpr char kTripleDiagFgReason[] =
-    "triple-screen diagnostics ([debug] triple_diag=1): frame generation stays off; the DLSS calls are logged";
-
-// Why DLSS-G stays off in the triple view of a layout that no single camera
-// describes (kCamTripleLayout).
-constexpr char kTripleLayoutFgReason[] =
-    "triple screens: frame generation works only with flat, symmetric screens for now (angled side screens are not "
-    "supported)";
+// The gate's reason while the game does not call DLSS at all.
+constexpr char kNoEvaluateReason[] =
+    "the game does not use DLSS: turn on DLSS in the game's graphics settings (not Off, FSR or dynamic resolution)";
 
 struct FgGateResult {
     bool on = false;
@@ -63,40 +54,33 @@ struct FgGateResult {
 };
 
 // The first failing condition, in this order:
-//  0. tripleDiag       kTripleDiagFgReason
 //  1. !supported       "not supported on this adapter"
 //  2. !userOn          UserOffReason(userSource)
 //  3. stateFailure     "DLSS-G status <stateFailure>"
 //  4. stalled          "D3D12 stall"                            (per frame)
 //  5. windowMinimized  "game window minimized"                  (per frame)
 //  6. aspectRefusal    aspectRefusal
-//  7. !captured        captureReason, or "no DLSS evaluate this frame" (per frame)
-//  8. forcedOff        captureReason                            (per frame)
-//  9. mvScaleMissing   "MV scale missing"                       (per frame)
-// 10. !cameraOk        "camera: <cameraReason>"                 (per frame)
-// 11. !cameraFresh     "camera not fresh"                       (per frame)
-// 12. kCamPaused       "game paused"                            (per frame)
-// 13. kCamMainMenu     "in-game menu open"                      (per frame)
-// 13a. kCamScreenshot  "accumulation screenshot in progress"    (per frame)
-// 14. kCamVR, or kCamTriple without tripleFg
-//                      "VR or triple-screen mode"               (per frame)
-// 14a. kCamTripleLayout kTripleLayoutFgReason                   (per frame)
-// 15. !constantsOk     "frame constants refused: <constantsWhy>" (per frame)
-// 16. vramRefusal      vramRefusal
-// kCamReplay and kCamJumped never turn DLSS-G off (a jump only sets reset).
+//  7. pauseReason      pauseReason
+//  8. !captured        captureReason, or kNoEvaluateReason      (per frame)
+//  9. forcedOff        captureReason                            (per frame)
+// 10. mvScaleMissing   "MV scale missing"                       (per frame)
+// 11. !cameraOk        "camera: <cameraReason>"                 (per frame)
+// 12. !constantsOk     "frame constants refused: <constantsWhy>" (per frame)
+// 13. vramRefusal      vramRefusal
+// A camera jump never turns DLSS-G off; it only sets reset.
 FgGateResult DecideFg(const FgGateInputs& in);
 
 // "off by the user (<source>)"; "off by the user (start_with_fg, the hotkey
-// or the panel)" for an empty source.
+// or the settings menu)" for an empty source.
 std::string UserOffReason(const std::string& source);
 
 // Whether this frame gets depth and motion-vector tags and constants: always
 // when DLSS-G is on; with tag_without_fg also while it is off or unsupported,
-// when a capture, a fresh camera and valid constants exist.
+// when a capture, its camera and valid constants exist.
 bool ShouldTag(const FgGateInputs& in, const FgGateResult& gate, bool tagWithoutFg);
 
 // With tag_without_fg, when a lasting reason keeps DLSS-G off (gate.perFrame
-// false), the first per-frame condition of DecideFg that fails (4, 5 and 7-15
+// false), the first per-frame condition of DecideFg that fails (4, 5 and 8-12
 // above), as if DLSS-G were supported, wanted and allowed: why this frame's
 // inputs are incomplete. The presenter logs it as the throttled "fg: frame
 // without DLSS-G" WARN, so a run where DLSS-G cannot turn on still names the
@@ -184,8 +168,8 @@ VramCheck DecideVram(const VramInputs& in);
 // "video memory is tight (<free> MiB free for <need> MiB); frame generation
 // on anyway (fg_vram_headroom_mib=auto)". A larger shortfall keeps DLSS-G
 // off with the actionable reason "not enough video memory: frame generation
-// needs <need> MiB, <free> MiB free; lower CSP texture quality, shadows or
-// the render resolution", which is also the note. Only 2X is ever tight.
+// needs <need> MiB, <free> MiB free; lower the game's texture quality,
+// shadows or the DLSS quality mode", which is also the note. Only 2X is ever tight.
 //
 // A number (autoHeadroom false) decides as before auto existed: never tight,
 // and the refusal keeps "video memory: need <x> MiB, free <y> MiB"; its note
@@ -198,7 +182,7 @@ struct VramMultiplierDecision {
     // empty without a fallback.
     std::string fallback;
     bool tight = false;  // auto: 2X fell short within the tolerance, DLSS-G on anyway
-    std::string note;    // the panel's vramNote: the tight or the not-enough text; empty when it fits
+    std::string note;    // the status' note: the tight or the not-enough text; empty when it fits
 };
 VramMultiplierDecision DecideVramMultiplier(unsigned wanted, const VramCheck& atWanted, const VramCheck* at2x,
                                             bool autoHeadroom = false);
@@ -421,20 +405,19 @@ private:
 // Presenter creation failure when Streamline refuses DLSS-G and
 // proxy_without_fg=0: "DLSS-G is not supported on this adapter (<why>)", plus
 // for an SM86 GPU without the spoof "; RTX 30 or RTX 2050 (Ampere SM86) needs
-// dlssg_for_sm86 (version.dll) in the game folder", and for an RTX 20 "; RTX
-// 20 needs dlssg_for_sm86 (version.dll) in the game folder (experimental on
+// dlssg_for_sm86, which install.bat adds", and for an RTX 20 "; RTX
+// 20 needs dlssg_for_sm86, which install.bat adds (experimental on
 // RTX 20)" without the spoof, or a request to report it with the spoof loaded.
 std::string DlssgUnsupportedMessage(const std::string& why, SpoofGpu gpu, bool spoofLoaded);
 
 // sl::DLSSGStatus bits as names joined by '|' ("eOk" for 0); unknown bits as hex.
 std::string DlssgStatusText(uint32_t status);
 
-// Spec 6.10 "Runtime-only switches": with ALLOW_STRETCHING off, a DLSS output
-// size (NGX OutWidth/OutHeight) whose aspect differs from the swap chain's by
-// more than 0.5% means CSP letterboxes: DLSS-G off. Empty when allowed or
-// when a size is unknown.
-std::string RuntimeAspectRefusal(bool allowStretching, uint32_t outW, uint32_t outH, uint32_t chainW,
-                                 uint32_t chainH);
+// A DLSS output size (NGX OutWidth/OutHeight) whose aspect differs from the
+// swap chain's by
+// more than 0.5% means a letterboxed picture: DLSS-G off. Empty when allowed
+// or when a size is unknown.
+std::string RuntimeAspectRefusal(uint32_t outW, uint32_t outH, uint32_t chainW, uint32_t chainH);
 
 // ---------------------------------------------------------------- DLSS-G state
 

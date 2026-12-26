@@ -8,8 +8,9 @@
 #include "d3d12_presenter.h"
 #include "diag_util.h"
 #include "fence_pair.h"
+#include "hudless.h"
 #include "log.h"
-#include "triple_diag.h"
+#include "probe.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -94,18 +95,7 @@ std::string ResourceOwnerText(const char* what, ID3D11Resource* resource, IUnkno
 
 }  // namespace
 
-const char* CameraReadResultText(CameraChannel::ReadResult r) {
-    switch (r) {
-        case CameraChannel::ReadResult::Ok: return "ok";
-        case CameraChannel::ReadResult::NoSection: return "no camera section";
-        case CameraChannel::ReadResult::NotWritten: return "not written (is the SotfDlssg Lua app running?)";
-        case CameraChannel::ReadResult::Torn: return "torn read";
-        case CameraChannel::ReadResult::WriteFailed: return "the Lua app's write failed";
-    }
-    return "?";
-}
-
-CaptureCoordinator::CaptureCoordinator(const Deps& deps) : deps_(deps), throttle_(10000) {
+CaptureCoordinator::CaptureCoordinator(const Deps& deps) : deps_(deps), throttle_(10000), hudless_throttle_(10000) {
     native_identity_ = NativeIdentity(deps_.device11);
 }
 
@@ -166,8 +156,7 @@ void CaptureCoordinator::OnCreateFeature(uint64_t featureKey, const NgxCreateInf
     try {
         std::lock_guard<std::mutex> lock(mu_);
         creates_[featureKey] = info;
-        if (deps_.tripleDiag)
-            deps_.tripleDiag->OnCreate(featureKey, info.width, info.height, info.outWidth, info.outHeight);
+        if (deps_.probe) deps_.probe->OnCreate(featureKey, info);
         for (bool& f : force_) f = true;
         create_off_ = true;
         LOGI("capture: DLSS feature created: render %ux%u, output %ux%u, create flags 0x%X; capture slots are "
@@ -177,28 +166,10 @@ void CaptureCoordinator::OnCreateFeature(uint64_t featureKey, const NgxCreateInf
     }
 }
 
-// TripleDiagLog has its own lock; the coordinator's state is not touched.
-void CaptureCoordinator::OnUncountedEvaluate(const NgxUncountedEvaluate& u) {
-    try {
-        if (deps_.tripleDiag) deps_.tripleDiag->OnUncountedEvaluate(u.deferred, u.result);
-    } catch (...) {
-    }
-}
-
 void CaptureCoordinator::OnEvaluate(const NgxEvaluateInputs& in) {
     try {
         std::lock_guard<std::mutex> lock(mu_);
         ++frame_.allEvaluates;
-        // The triple-screen diagnostics see every counted evaluate; CSP's
-        // block is read only while they log.
-        if (deps_.tripleDiag && deps_.tripleDiag->WantsEvaluates()) {
-            const auto create = creates_.find(in.featureKey);
-            TripleDiagEvaluate e = ReadTripleDiagEvaluate(in, create != creates_.end() ? &create->second : nullptr);
-            // For the line (review finding B-2): the device check below
-            // comes after the diagnostics.
-            if (in.ctx) e.gameDevice = SameDevice(in.ctx);
-            deps_.tripleDiag->OnEvaluate(e);
-        }
         if (!in.ctx) return;
         if (in.ctx->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) {
             if (frame_.evaluates == 0) frame_.reason = "no capture: DLSS evaluate on a deferred context";
@@ -220,35 +191,25 @@ void CaptureCoordinator::OnEvaluate(const NgxEvaluateInputs& in) {
         ++frame_.evaluates;
         LOGT_ONCE_N(12, "trace: capture OnEvaluate: evaluate %u of this frame", frame_.evaluates);
         if (frame_.evaluates == 1) {
-            // Spec 7 step 2: the camera is latched once per bridge frame.
-            CameraLayout snap{};
-            frame_.cameraResult = deps_.camera ? deps_.camera->Read(&snap) : CameraChannel::ReadResult::NoSection;
-            if (frame_.cameraResult == CameraChannel::ReadResult::Ok) {
-                frame_.camera = snap;
-                frame_.cameraFresh = latch_.Latch(snap);
-                if (frame_.cameraFresh && !logged_first_fresh_) {
-                    logged_first_fresh_ = true;
-                    const CameraLayout& c = snap;
-                    LOGI("camera: first fresh snapshot: pos (%.3f, %.3f, %.3f) fwd (%.4f, %.4f, %.4f) up (%.4f, "
-                         "%.4f, %.4f) fov %.3f near %.4f far %.1f render %.0fx%.0f origin shift (%.3f, %.3f, %.3f)",
-                         c.pos[0], c.pos[1], c.pos[2], c.fwd[0], c.fwd[1], c.fwd[2], c.up[0], c.up[1], c.up[2],
-                         c.fovVDeg, c.clipNear, c.clipFar, c.renderW, c.renderH, c.originShift[0], c.originShift[1],
-                         c.originShift[2]);
-                }
-            }
-            LOGT_ONCE_N(12, "trace: capture OnEvaluate: camera %s, markers next",
-                        CameraReadResultText(frame_.cameraResult));
+            LOGT_ONCE_N(12, "trace: capture OnEvaluate: markers next");
             if (deps_.onFirstEvaluate) deps_.onFirstEvaluate();
             LOGT_ONCE_N(12, "trace: capture OnEvaluate: markers done");
         }
-        // The triple-screen diagnostics keep frame generation off, so nothing
-        // is captured (review finding B-1): CSP's evaluates of several sizes
-        // in one frame would recreate the frame's slot at every evaluate.
-        if (deps_.tripleDiag) {
-            frame_.reason = "no capture: triple-screen diagnostics";
-            return;
+        CameraRecord camera{};
+        const CameraMatch match =
+            deps_.camera ? deps_.camera->Take(in.jitterX, in.jitterY, &camera) : CameraMatch::None;
+        if (match != CameraMatch::None && !logged_first_camera_) {
+            logged_first_camera_ = true;
+            LOGI("camera: first record at a DLSS evaluate (matched %s): pos (%.3f, %.3f, %.3f) fwd (%.4f, %.4f, %.4f) "
+                 "up (%.4f, %.4f, %.4f) fov %.3f near %.4f far %.1f render %.0fx%.0f, jitter (%.4f, %.4f) for NGX's "
+                 "(%.4f, %.4f)",
+                 CameraMatchName(match), camera.pos[0], camera.pos[1], camera.pos[2], camera.fwd[0], camera.fwd[1],
+                 camera.fwd[2], camera.up[0], camera.up[1], camera.up[2], camera.fovVDeg, camera.clipNear,
+                 camera.clipFar, camera.renderW, camera.renderH, camera.jitterX, camera.jitterY, in.jitterX,
+                 in.jitterY);
         }
-        Capture(in);
+        if (deps_.probe) deps_.probe->OnEvaluate(in, match, camera);
+        Capture(in, match, camera);
     } catch (...) {
     }
 }
@@ -257,7 +218,7 @@ void CaptureCoordinator::OnEvaluate(const NgxEvaluateInputs& in) {
 // wins. One refused before that (null resources, an unknown render size, a
 // slot the GPU may still read) keeps an earlier capture of the frame and its
 // parameters (review finding F5); Reset is OR-ed over every counted evaluate.
-void CaptureCoordinator::Capture(const NgxEvaluateInputs& in) {
+void CaptureCoordinator::Capture(const NgxEvaluateInputs& in, CameraMatch match, const CameraRecord& camera) {
     const uint32_t slot = static_cast<uint32_t>(frame_index_ % CaptureSlots::kSlots);
     frame_.slot = slot;
     const bool reset = frame_.params.ngxReset || in.reset;
@@ -270,6 +231,8 @@ void CaptureCoordinator::Capture(const NgxEvaluateInputs& in) {
     const auto create = creates_.find(in.featureKey);
     const uint32_t outWidth = create != creates_.end() ? create->second.outWidth : 0;
     const uint32_t outHeight = create != creates_.end() ? create->second.outHeight : 0;
+    const bool isMain = outWidth != 0 && outWidth == out_width_ && outHeight == out_height_;
+    if (frame_.captured && frame_is_main_ && !isMain) return;  // another view after the main one
     if (!frame_.captured) {
         frame_.outWidth = outWidth;
         frame_.outHeight = outHeight;
@@ -335,10 +298,15 @@ void CaptureCoordinator::Capture(const NgxEvaluateInputs& in) {
     // From here on the slot changes: this evaluate replaces an earlier capture.
     frame_.captured = false;
     frame_.params = CaptureParams();
+    const float ySign = deps_.flip ? -1.0f : 1.0f;
     frame_.params.jitterX = in.jitterX;
-    frame_.params.jitterY = in.jitterY;
+    frame_.params.jitterY = ySign * in.jitterY;
     frame_.params.mvScaleX = in.mvScaleX;
-    frame_.params.mvScaleY = in.mvScaleY;
+    frame_.params.mvScaleY = ySign * in.mvScaleY;
+    frame_.ngxJitterX = in.jitterX;
+    frame_.ngxJitterY = in.jitterY;
+    frame_.cameraMatch = match;
+    frame_.camera = camera;
     frame_.params.createFlags = in.createFlags;
     frame_.params.ngxReset = reset;
     frame_.params.renderW = w;
@@ -361,19 +329,26 @@ void CaptureCoordinator::Capture(const NgxEvaluateInputs& in) {
         frame_.forcedOff = true;
         if (!create_off_) frame_.reason = buf;
     }
-    if (!slots->Copy(in.ctx, slot, in.depth, in.mvec, &err)) {
+    CaptureRegion region;
+    region.width = w;
+    region.height = h;
+    region.flip = deps_.flip;
+    if (!slots->Copy(in.ctx, slot, in.depth, in.mvec, &err, region)) {
         frame_.reason = "no capture: " + err;
         LogThrottled(err);
         return;
     }
-    // No fence signal here (review finding F1): a value from the shared
-    // fence's counter would lie above the one CSP's next Present waits for,
+    // No fence signal here: a value from the shared
+    // fence's counter would lie above the one the game's next Present waits for,
     // so it would release that wait before the D3D12 queue is done with the
     // shared back buffer, and the queue's later, lower signal would move the
     // fence backwards. The Present's own signal follows this copy on the same
     // immediate context, and the D3D12 queue waits for it before anything
     // reads the slot.
     frame_.captured = true;
+    frame_.hudless = false;
+    frame_is_main_ = isMain;
+    if (deps_.probe) deps_.probe->SampleDepth(in.ctx, slots->Depth11(slot), w, h, deps_.flip);
     frame_.mvecWidth = md.Width;
     frame_.mvecHeight = md.Height;
     frame_.mvecFormat = slots->MvecFormat(slot);
@@ -383,18 +358,14 @@ FrameCapture CaptureCoordinator::EndFrame() {
     std::lock_guard<std::mutex> lock(mu_);
     if (frame_.evaluates > 0) idle_frames_ = 0;
     if (frame_.evaluates == 0) {
-        // CSP stopped calling DLSS (another AA mode, a menu, a resize while
-        // DLSS is off): do not keep its depth texture alive (review F4).
+        // The game stopped calling DLSS (another upscaler, a loading screen):
+        // do not keep its textures alive.
         if (idle_frames_ < kIdleFramesBeforeDrop && ++idle_frames_ == kIdleFramesBeforeDrop && deps_.slots &&
             deps_.slots->CachedSourceViews() > 0) {
             deps_.slots->DropSourceViews();
-            LOGI("capture: no DLSS evaluate for %u frames; the cached view of CSP's depth texture was released",
+            LOGI("capture: no DLSS evaluate for %u frames; the cached views of the game's textures were released",
                  kIdleFramesBeforeDrop);
         }
-        // Keeps freshness exact: the next frame's latch compares with a frame
-        // counter read during this frame, not with an older captured frame.
-        CameraLayout snap{};
-        if (deps_.camera && deps_.camera->Read(&snap) == CameraChannel::ReadResult::Ok) latch_.Latch(snap);
     }
     if (create_off_) {
         frame_.forcedOff = true;
@@ -403,6 +374,7 @@ FrameCapture CaptureCoordinator::EndFrame() {
     }
     FrameCapture out = std::move(frame_);
     frame_ = FrameCapture();
+    frame_is_main_ = false;
     ++frame_index_;
     return out;
 }
@@ -412,10 +384,28 @@ void CaptureCoordinator::NoteTagged(uint32_t slot, uint64_t progressValue) {
     if (slot < CaptureSlots::kSlots && progressValue > last_use_[slot]) last_use_[slot] = progressValue;
 }
 
-void CaptureCoordinator::ResetCamera() {
+void CaptureCoordinator::CaptureHudless(ID3D11DeviceContext* ctx) {
     std::lock_guard<std::mutex> lock(mu_);
-    latch_.Reset();
+    if (!frame_.captured || !ctx || !deps_.slots) return;
+    std::string err;
+    const ComPtr<ID3D11Texture2D> source = BoundBackBuffer(ctx, out_width_, out_height_, &err);
+    if (source && deps_.slots->CopyHudless(ctx, frame_.slot, source.Get(), &err)) {
+        frame_.hudless = true;
+        return;
+    }
+    if (hudless_throttle_.ShouldLog(err, GetTickCount64()))
+        LOGW("hudless: no picture without the interface: %s (logged at most every 10 s)", err.c_str());
 }
 
+void CaptureCoordinator::ResetCamera() {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (deps_.camera) deps_.camera->Clear();
+}
+
+void CaptureCoordinator::SetOutputSize(uint32_t width, uint32_t height) {
+    std::lock_guard<std::mutex> lock(mu_);
+    out_width_ = width;
+    out_height_ = height;
+}
 
 }  // namespace sfg

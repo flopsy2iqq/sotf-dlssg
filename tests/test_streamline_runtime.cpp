@@ -17,9 +17,7 @@
 #include <string>
 #include <vector>
 
-#include "camera_channel.h"
-#include "camera_layout.h"
-#include "camera_writer.h"
+#include "camera_ring.h"
 #include "child_process.h"
 #include "config.h"
 #include "d3d12_presenter.h"
@@ -572,11 +570,8 @@ TEST(Child_SlRuntime_RealDllsFrameLoop) {
 namespace {
 
 // A camera at the origin looking down +z, 1280x720 render size.
-CameraLayout TestCamera(uint32_t frame) {
-    CameraLayout c{};
-    c.magic = kCameraMagic;
-    c.version = kCameraVersion;
-    c.frame = frame;
+CameraRecord TestCamera(uint32_t frame, float w = 160.0f, float h = 90.0f) {
+    CameraRecord c;
     c.pos[2] = static_cast<float>(frame) * 0.1f;
     c.fwd[2] = 1.0f;
     c.up[1] = 1.0f;
@@ -584,8 +579,11 @@ CameraLayout TestCamera(uint32_t frame) {
     c.fovVDeg = 60.0f;
     c.clipNear = 0.1f;
     c.clipFar = 1000.0f;
-    c.renderW = 160.0f;
-    c.renderH = 90.0f;
+    c.renderW = w;
+    c.renderH = h;
+    // HDRP hands DLSS the negated jitter (GameEvaluate).
+    c.jitterX = -0.25f;
+    c.jitterY = 0.25f;
     return c;
 }
 
@@ -643,8 +641,8 @@ TEST(Child_SlRuntime_RealDllsTagsConstantsAndDlssgCalls) {
     REQUIRE(SUCCEEDED(
         s.native->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc.Get(), nullptr, IID_PPV_ARGS(&list))));
 
-    const CameraLayout prev = TestCamera(1);
-    const CameraLayout cur = TestCamera(2);
+    const CameraRecord prev = TestCamera(1);
+    const CameraRecord cur = TestCamera(2);
     ConstantsInput in;
     in.cur = &cur;
     in.prev = &prev;
@@ -740,8 +738,8 @@ bool NvidiaDevices(sfg_test::GpuTestDevices* d) {
     return true;
 }
 
-// CSP's main swap chain (spec section 4): waitable, tearing.
-DXGI_SWAP_CHAIN_DESC1 CspDesc(UINT w, UINT h) {
+// A main swap chain: waitable, tearing.
+DXGI_SWAP_CHAIN_DESC1 GameDesc(UINT w, UINT h) {
     DXGI_SWAP_CHAIN_DESC1 d{};
     d.Width = w;
     d.Height = h;
@@ -815,7 +813,7 @@ TEST(Child_SlPresenter_FramesMarkersResizeAndShutdown) {
         PresenterCreateInfo info;
         info.device11 = d.device11.Get();
         info.hwnd = window.Get();
-        info.game_desc = CspDesc(640, 360);
+        info.game_desc = GameDesc(640, 360);
         info.streamline = &rt;
         info.config = ProxyWithoutFg();
         auto p = D3D12Presenter::Create(info, &err);
@@ -827,7 +825,7 @@ TEST(Child_SlPresenter_FramesMarkersResizeAndShutdown) {
         CHECK(SUCCEEDED(p->Chain()->GetDesc1(&cd)));
         CHECK_EQ(cd.BufferCount, 3u);
         CHECK_EQ(cd.Format, DXGI_FORMAT_R8G8B8A8_UNORM);
-        // CSP's chain is waitable; the Streamline chain never is (spec 6.3).
+        // The game's chain is waitable; the Streamline chain never is (spec 6.3).
         CHECK((cd.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) == 0);
         CHECK(!p->HasLatencyWaitable());
         CHECK(!log.Matching({"Streamline: Reflex low latency on"}).empty());
@@ -916,7 +914,7 @@ TEST(Child_SlProxy_FinalReleaseShutsStreamlineDown) {
     CHECK_EQ(ProxySwapChain::LiveCount(), 0);
 
     ComPtr<IDXGISwapChain1> chain;
-    HRESULT hr = ProxySwapChain::Create(factory.Get(), d.device11.Get(), window.Get(), CspDesc(640, 360), nullptr,
+    HRESULT hr = ProxySwapChain::Create(factory.Get(), d.device11.Get(), window.Get(), GameDesc(640, 360), nullptr,
                                         ProxyWithoutFg(), &rt, chain.GetAddressOf(), &err);
     if (FAILED(hr)) std::printf("  ProxySwapChain::Create: 0x%08lX %s\n", static_cast<unsigned long>(hr), err.c_str());
     REQUIRE(SUCCEEDED(hr) && chain);
@@ -968,7 +966,7 @@ TEST(Child_SlProxy_FinalReleaseShutsStreamlineDown) {
     // A proxy that tried Streamline anyway fails cleanly and creates nothing.
     ComPtr<IDXGISwapChain1> second;
     std::string secondErr;
-    hr = ProxySwapChain::Create(factory.Get(), d.device11.Get(), window.Get(), CspDesc(640, 360), nullptr, ProxyWithoutFg(), &rt,
+    hr = ProxySwapChain::Create(factory.Get(), d.device11.Get(), window.Get(), GameDesc(640, 360), nullptr, ProxyWithoutFg(), &rt,
                                 second.GetAddressOf(), &secondErr);
     std::printf("  second proxy after shutdown: 0x%08lX %s\n", static_cast<unsigned long>(hr), secondErr.c_str());
     CHECK(FAILED(hr));
@@ -1002,7 +1000,7 @@ TEST(Child_SlPresenter_CreationFailureAfterSetDevice) {
     // (step 5, after slSetD3DDevice and the device proxy) fail.
     ComPtr<IDXGIFactory2> factory;
     REQUIRE(SUCCEEDED(d.factory.As(&factory)));
-    DXGI_SWAP_CHAIN_DESC1 cd = CspDesc(640, 360);
+    DXGI_SWAP_CHAIN_DESC1 cd = GameDesc(640, 360);
     cd.Flags = 0;
     ComPtr<IDXGISwapChain1> occupant;
     REQUIRE(SUCCEEDED(factory->CreateSwapChainForHwnd(d.device11.Get(), window.Get(), &cd, nullptr, nullptr,
@@ -1011,7 +1009,7 @@ TEST(Child_SlPresenter_CreationFailureAfterSetDevice) {
         PresenterCreateInfo info;
         info.device11 = d.device11.Get();
         info.hwnd = window.Get();
-        info.game_desc = CspDesc(640, 360);
+        info.game_desc = GameDesc(640, 360);
         info.streamline = &rt;
         info.config = ProxyWithoutFg();  // get past the DLSS-G support rule to step 5
         auto p = D3D12Presenter::Create(info, &err);
@@ -1058,7 +1056,7 @@ TEST(Child_SlPresenter_WithoutDlssgIsNotCreatedByDefault) {
         PresenterCreateInfo info;
         info.device11 = d.device11.Get();
         info.hwnd = window.Get();
-        info.game_desc = CspDesc(640, 360);
+        info.game_desc = GameDesc(640, 360);
         info.streamline = &rt;
         auto p = D3D12Presenter::Create(info, &err);
         if (p && p->DlssgSupported()) {
@@ -1077,8 +1075,8 @@ TEST(Child_SlPresenter_WithoutDlssgIsNotCreatedByDefault) {
         WideCharToMultiByte(CP_UTF8, 0, ad.Description, -1, name, static_cast<int>(sizeof(name)) - 1, nullptr, nullptr);
         const SpoofGpu gpu = SpoofGpuOf(ad.VendorId, ad.DeviceId, name);
         CHECK_EQ(err.find(gpu == SpoofGpu::TuringRtx
-                              ? "RTX 20 needs dlssg_for_sm86 (version.dll) in the game folder"
-                              : "RTX 30 or RTX 2050 (Ampere SM86) needs dlssg_for_sm86 (version.dll) in the game folder") !=
+                              ? "RTX 20 needs dlssg_for_sm86, which install.bat adds"
+                              : "RTX 30 or RTX 2050 (Ampere SM86) needs dlssg_for_sm86, which install.bat adds") !=
                      std::string::npos,
                  gpu != SpoofGpu::None);
     }
@@ -1096,7 +1094,7 @@ TEST(Child_SlPresenter_WithoutDlssgIsNotCreatedByDefault) {
 
 namespace {
 
-// CSP's DLSS inputs (spec 4), render size 320x180.
+// The game's DLSS inputs, render size 320x180.
 struct CaptureSources {
     ComPtr<ID3D11Texture2D> depth;
     ComPtr<ID3D11Texture2D> mvec;
@@ -1120,7 +1118,7 @@ CaptureSources MakeCaptureSources(ID3D11Device* dev, UINT w, UINT h) {
     return s;
 }
 
-NgxEvaluateInputs CspEvaluate(ID3D11DeviceContext* ctx, const CaptureSources& s, UINT w, UINT h) {
+NgxEvaluateInputs GameEvaluate(ID3D11DeviceContext* ctx, const CaptureSources& s, UINT w, UINT h) {
     NgxEvaluateInputs in;
     in.ctx = ctx;
     in.depth = s.depth.Get();
@@ -1139,7 +1137,7 @@ NgxEvaluateInputs CspEvaluate(ID3D11DeviceContext* ctx, const CaptureSources& s,
 }  // namespace
 
 // The test app's path (tag_without_fg=1, proxy_without_fg=1) on a machine
-// without DLSS-G: a fake CSP evaluate through the capture coordinator is
+// without DLSS-G: a fake evaluate through the capture coordinator is
 // copied, paired with the Present, tagged and given constants, and Streamline
 // accepts both (spec 7 step 5.4), while DLSS-G itself stays off.
 TEST(SlPresenter_TagWithoutFgTagsCapturesAndSetsConstants) {
@@ -1158,17 +1156,14 @@ TEST(Child_SlPresenter_TagWithoutFgTagsCaptures) {
     }
     HiddenWindow window(640, 360);
     REQUIRE(window.Get() != nullptr);
-    sfg_test::TestCameraWriter writer;
-    CameraChannel camera(writer.Name().c_str());
-    REQUIRE(writer.Ok());
-    REQUIRE(camera.Create(&err));
+    CameraRing camera;
     constexpr int kFrames = 40;
     bool supported = false;
     {
         PresenterCreateInfo info;
         info.device11 = d.device11.Get();
         info.hwnd = window.Get();
-        info.game_desc = CspDesc(640, 360);
+        info.game_desc = GameDesc(640, 360);
         info.streamline = &rt;
         info.config = ProxyWithoutFg();
         info.config.tag_without_fg = true;
@@ -1185,31 +1180,33 @@ TEST(Child_SlPresenter_TagWithoutFgTagsCaptures) {
         REQUIRE(src.rtv && cs.depth && cs.mvec);
         int bad = 0;
         for (int i = 1; i <= kFrames; ++i) {
-            // The Lua app writes from render.onSceneReady, before CSP's DLSS pass.
-            writer.Write(sfg_test::TestCameraWriter::Camera(static_cast<uint32_t>(i), 0, 320.0f, 180.0f));
-            sink->OnEvaluate(CspEvaluate(d.ctx11.Get(), cs, 320, 180));
+            // The main thread's hook pushes before the render thread evaluates;
+            // frames 1 and 30 have none.
+            if (i > 1 && i != 30) camera.Push(TestCamera(static_cast<uint32_t>(i), 320.0f, 180.0f));
+            sink->OnEvaluate(GameEvaluate(d.ctx11.Get(), cs, 320, 180));
             const float color[4] = {static_cast<float>(i) / kFrames, 0.5f, 0.25f, 1.0f};
             d.ctx11->ClearRenderTargetView(src.rtv.Get(), color);
             if (!PresentOk(p->PresentFrame(d.ctx11.Get(), src.tex.Get(), 0, 0))) ++bad;
             window.Pump();
             if (i == 20) {
                 // A resize in the middle: DLSS-G is off, so no extra Present;
-                // the camera latch restarts, the slots stay.
+                // the camera ring is emptied, the slots stay.
                 CHECK(SUCCEEDED(p->Resize(800, 450)));
                 src = CreateSource11(d.device11.Get(), 800, 450);
             }
         }
         Sleep(1000);  // one more frame after a second writes a stats line
-        writer.Write(sfg_test::TestCameraWriter::Camera(kFrames + 1, 0, 320.0f, 180.0f));
-        sink->OnEvaluate(CspEvaluate(d.ctx11.Get(), cs, 320, 180));
+        camera.Push(TestCamera(kFrames + 1, 320.0f, 180.0f));
+        sink->OnEvaluate(GameEvaluate(d.ctx11.Get(), cs, 320, 180));
         if (!PresentOk(p->PresentFrame(d.ctx11.Get(), src.tex.Get(), 0, 0))) ++bad;
         CHECK_EQ(bad, 0);
         const D3D12Presenter::FgTotals t = p->Totals();
-        std::printf("  captures %u, camera fresh %u, tagged %u, fg frames %u\n", t.captures, t.camera_fresh, t.tagged,
+        std::printf("  captures %u, camera ok %u, tagged %u, fg frames %u\n", t.captures, t.camera_ok, t.tagged,
                     t.fg_frames);
         CHECK_EQ(t.captures, static_cast<uint32_t>(kFrames + 1));
-        // Frame 1 and the first frame after the resize have no fresh camera.
-        CHECK_EQ(t.camera_fresh, static_cast<uint32_t>(kFrames - 1));
+        // Frames 1 and 30 have no camera.
+        CHECK_EQ(t.camera_ok, static_cast<uint32_t>(kFrames - 1));
+        CHECK_EQ(t.camera_by_jitter, static_cast<uint32_t>(kFrames - 1));
         CHECK_EQ(t.tagged, static_cast<uint32_t>(kFrames - 1));
         CHECK_EQ(t.fg_frames, 0u);
         CHECK_EQ(p->FramesWithMarkers(), static_cast<uint32_t>(kFrames + 1));
@@ -1224,13 +1221,13 @@ TEST(Child_SlPresenter_TagWithoutFgTagsCaptures) {
     CHECK(!log.Matching({"capture: first counted evaluate: depth 39 320x180, mvec 34 320x180, subrect 320x180, "
                          "create flags 0x2, mv scale -320.000,-180.000, jitter 0.2500,-0.2500"})
                .empty());
-    CHECK(!log.Matching({"camera: first fresh snapshot: pos (0.000, 0.000, 0.200) fwd (0.0000, 0.0000, 1.0000)"})
+    CHECK(!log.Matching({"camera: first record at a DLSS evaluate (matched by jitter): pos (0.000, 0.000, 0.200) fwd (0.0000, 0.0000, 1.0000)"})
                .empty());
     CHECK_EQ(log.Matching({" constants: "}).size(), 1u);
     // DLSS-G is off for a lasting reason, but with tag_without_fg the frames
-    // that could not be tagged (frame 1: no fresh camera yet) are named by
+    // that could not be tagged (frame 30: no camera) are named by
     // the throttled per-frame WARN; the first one of its reason is logged.
-    CHECK(!log.Matching({"] WARN fg: frame without DLSS-G: camera not fresh"}).empty());
+    CHECK(!log.Matching({"] WARN fg: frame without DLSS-G: camera: no record for this frame"}).empty());
     CHECK_EQ(log.Matching({"fg: first tags and constants set (frame 2)"}).size(), 1u);
     const char* offReason = supported ? "fg: DLSS-G off (off by the user" : "fg: DLSS-G off (not supported on this adapter)";
     CHECK_EQ(log.Matching({offReason}).size(), 1u);
@@ -1241,7 +1238,7 @@ TEST(Child_SlPresenter_TagWithoutFgTagsCaptures) {
     const auto stats = log.Matching({" stats: "});
     Print("stats lines", stats);
     REQUIRE(!stats.empty());
-    const std::regex fields(" fg=off stalls=0 streamline=on reflex=on pcl_problems=0 captures=[0-9]+ camera_fresh=[0-9]+ "
+    const std::regex fields(" fg=off stalls=0 streamline=on reflex=on pcl_problems=0 captures=[0-9]+ camera_ok=[0-9]+ "
                             "tagged=[0-9]+ fg_frames=0 generated=n/a double_evaluates=0 fg_mult=2 vram_mib=");
     for (const auto& l : stats) CHECK(std::regex_search(l, fields));
     CheckNoPerFrameFailures(log);

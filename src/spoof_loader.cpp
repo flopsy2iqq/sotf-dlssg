@@ -6,19 +6,9 @@
 #include <cstring>
 #include <vector>
 
-#include "panel_status.h"
-
 namespace sfg {
 
 namespace {
-
-std::string ToUtf8Path(const std::wstring& w) {
-    if (w.empty()) return {};
-    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
-    std::string out(static_cast<size_t>(n), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), out.data(), n, nullptr, nullptr);
-    return out;
-}
 
 std::string LastErrorText(const char* what) {
     char buf[96];
@@ -35,74 +25,52 @@ VersionDllKind IdentifyVersionDll(const std::string& sha256, bool exportsMfgQuer
 }
 
 SpoofDecision DecideSpoof(const SpoofInputs& in) {
+    const auto hash = [](const std::string& h) { return h.empty() ? std::string("unknown") : h; };
     SpoofDecision d;
-    if (in.version_loaded && in.loaded_from_game_dir) {
-        d.kind = IdentifyVersionDll(in.loaded_sha256, in.loaded_is_mfg);
-        switch (d.kind) {
+    if (in.game_loaded && in.game_loaded_sha256 == kPinnedSpoofSha256) {
+        d.action = SpoofAction::AlreadyLoaded;
+        d.reason = "dlssg_for_sm86 0.3.5 is loaded from the game folder (version.dll, the pinned SHA-256)";
+        return d;
+    }
+    if (in.own_exists) {
+        switch (IdentifyVersionDll(in.own_sha256, in.own_is_mfg)) {
             case VersionDllKind::Sm86Pin:
-                d.action = SpoofAction::AlreadyLoaded;
-                d.reason = "version.dll is loaded from the game folder: dlssg_for_sm86 0.3.5 (the pinned SHA-256)";
-                break;
+                d.action = SpoofAction::LoadOwn;
+                d.reason = "sotf-dlssg\\spoof\\version.dll is dlssg_for_sm86 0.3.5 (the pinned SHA-256)";
+                return d;
             case VersionDllKind::MfgUnlocker:
-                d.action = SpoofAction::NotTheSpoof;
-                d.reason = std::string("version.dll is loaded from the game folder, and it is MFG-Unlocker (it exports ") +
-                           kMfgQueryExport + "), not dlssg_for_sm86";
-                break;
+                d.action = SpoofAction::Refused;
+                d.reason = std::string("sotf-dlssg\\spoof\\version.dll is MFG-Unlocker (it exports ") + kMfgQueryExport +
+                           "), not dlssg_for_sm86; it is not loaded";
+                return d;
             case VersionDllKind::Unknown:
-                d.action = SpoofAction::AlreadyLoaded;
-                d.reason = "version.dll is loaded from the game folder (SHA-256 " +
-                           (in.loaded_sha256.empty() ? std::string("unknown") : in.loaded_sha256) +
-                           "); it is not the pinned dlssg_for_sm86 0.3.5 and not MFG-Unlocker, so it is taken for "
-                           "another dlssg_for_sm86 build or another mod's version.dll";
                 break;
         }
+        if (in.allow_any) {
+            d.action = SpoofAction::LoadOwn;
+            d.reason = "sotf-dlssg\\spoof\\version.dll (SHA-256 " + hash(in.own_sha256) +
+                       ") is not the pinned dlssg_for_sm86 0.3.5, loading it because spoof_load_any=1";
+            return d;
+        }
+        d.action = SpoofAction::Refused;
+        d.reason = "sotf-dlssg\\spoof\\version.dll (SHA-256 " + hash(in.own_sha256) +
+                   ") is not the pinned dlssg_for_sm86 0.3.5, so it is not loaded; run install.bat again, or set "
+                   "spoof_load_any=1 in sotf-dlssg.ini to load it anyway";
         return d;
     }
-    if (!in.game_file_exists) {
-        d.action = SpoofAction::NotPresent;
-        d.reason = "no version.dll in the game folder";
+    if (!in.game_loaded && in.game_exists && in.game_sha256 == kPinnedSpoofSha256) {
+        d.action = SpoofAction::LoadGameFolder;
+        d.reason = "the game folder's version.dll is dlssg_for_sm86 0.3.5, and the process did not load it";
         return d;
     }
-    const std::string bound = in.version_loaded
-                                  ? "the process bound VERSION.dll to " + ToUtf8Path(in.loaded_path)
-                                  : "no VERSION.dll is loaded yet";
-    d.kind = IdentifyVersionDll(in.game_file_sha256, in.game_file_is_mfg);
-    if (d.kind == VersionDllKind::MfgUnlocker) {
-        d.action = SpoofAction::NotTheSpoof;
-        d.reason = bound + "; the game folder's version.dll is MFG-Unlocker (it exports " + kMfgQueryExport +
-                   "), not dlssg_for_sm86: it is never loaded as the spoof, also not with spoof_load_any=1. The "
-                   "bridge loads only the pinned MFG-Unlocker that install.bat puts into sotf-dlssg\\mfg";
-        return d;
-    }
-    if (in.game_file_sha256 == kPinnedSpoofSha256) {
-        d.action = SpoofAction::LoadExplicitly;
-        d.reason = bound + "; the game folder's version.dll is dlssg_for_sm86 0.3.5, loading it explicitly";
-        return d;
-    }
-    if (in.allow_any) {
-        d.action = SpoofAction::LoadExplicitly;
-        d.reason = bound + "; the game folder's version.dll (SHA-256 " +
-                   (in.game_file_sha256.empty() ? std::string("unknown") : in.game_file_sha256) +
-                   ") is not the pinned dlssg_for_sm86 0.3.5, loading it because spoof_load_any=1";
-        return d;
-    }
-    d.action = SpoofAction::Refused;
-    d.reason = bound + "; the game folder's version.dll (SHA-256 " +
-               (in.game_file_sha256.empty() ? std::string("unknown") : in.game_file_sha256) +
-               ") is not the pinned dlssg_for_sm86 0.3.5, so it is not loaded; set spoof_load_any=1 in "
-               "sotf-dlssg.ini to load it anyway";
+    d.action = SpoofAction::NotPresent;
+    d.reason = "no dlssg_for_sm86 in sotf-dlssg\\spoof (only RTX 20 and RTX 30 need it)";
+    if (in.game_loaded || in.game_exists)
+        d.reason += "; the game folder's version.dll belongs to another mod (RedLoader uses that name) and is left alone";
     return d;
 }
 
-uint32_t SpoofPanelCode(const SpoofDecision& d) {
-    if (d.action != SpoofAction::AlreadyLoaded && d.action != SpoofAction::LoadExplicitly) return kPanelSpoofNone;
-    switch (d.kind) {
-        case VersionDllKind::Sm86Pin: return kPanelSpoofPinned;
-        case VersionDllKind::Unknown: return kPanelSpoofUnidentified;
-        case VersionDllKind::MfgUnlocker: break;
-    }
-    return kPanelSpoofNone;
-}
+std::wstring SpoofPath(const std::wstring& dataDir) { return dataDir + L"\\spoof\\version.dll"; }
 
 bool FileExportsName(const std::wstring& path, const char* name, std::string* error) {
     const HMODULE mapped =

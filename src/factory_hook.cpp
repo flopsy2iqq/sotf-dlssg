@@ -17,15 +17,16 @@
 #include "bootstrap.h"
 #include "compat.h"
 #include "diag_util.h"
+#include "fg_shared.h"
 #include "gpu_info.h"
 #include "internal_call.h"
 #include "log.h"
 #include "mfg_loader.h"
 #include "nvpresent.h"
-#include "panel_status.h"
+#include "probe.h"
 #include "proxy_swapchain.h"
 #include "streamline_runtime.h"
-#include "triple_diag.h"
+#include "unity_host.h"
 #include "vtable_patch.h"
 
 using Microsoft::WRL::ComPtr;
@@ -199,7 +200,7 @@ HagsDecision RenderAdapterHags(const RenderAdapter& adapter, bool registryOn) {
         kmt = QueryAdapterKmt(adapter.luid).hags;
         ApplyDebugHags(adapter.luid, &kmt);
     } else {
-        kmt.reason = "the adapter of CSP's device is unknown (" + adapter.error + ")";
+        kmt.reason = "the adapter of the game's device is unknown (" + adapter.error + ")";
     }
     const HagsDecision hags = DecideHags(adapter.luid, kmt, registryOn);
     if (adapter.known) {
@@ -213,18 +214,15 @@ HagsDecision RenderAdapterHags(const RenderAdapter& adapter, bool registryOn) {
     return hags;
 }
 
-// Spec 6.9: the game's main window passes through; the panel shows why.
+// The game's main window passes through; the settings row shows why.
 void PublishPassThrough(const std::string& reason, const RenderAdapter& adapter) {
-    PanelStatusChannel::Get().Update([&](StatusLayout& s) {
-        s.bridgeState = kPanelPassThrough;
-        s.fgOn = 0;
-        s.fgPaused = 0;
-        s.rtx30 = adapter.known ? PanelSpoofGpu(SpoofGpuOf(adapter.vendor_id, adapter.device_id, adapter.description))
-                                : static_cast<uint32_t>(kPanelSpoofGpuNone);
-        s.rtx40 = adapter.known && ArchFromIds(adapter.vendor_id, adapter.device_id) == GpuArch::Ada ? 1u : 0u;
-        CopyText(s.gpuName, adapter.known ? adapter.description : std::string());
-        CopyText(s.reason, reason);
-        CopyText(s.stateReason, reason);
+    FgShared::Get().Update([&](FgStatus& s) {
+        s.availability = FgAvailability::PassThrough;
+        s.fgOn = false;
+        s.fgPaused = false;
+        s.gpuName = adapter.known ? adapter.description : std::string();
+        s.reason = reason;
+        s.stateReason = reason;
     });
 }
 
@@ -269,7 +267,7 @@ bool TryProxy(IDXGIFactory2* self, IUnknown* device, HWND hwnd, const DXGI_SWAP_
     std::string adapterReason;
     RenderAdapter adapter;
     if (in.is_main_window) {
-        // CSP's own adapter must be NVIDIA; its HAGS state decides rule 10,
+        // The game's own adapter must be NVIDIA; its HAGS state decides rule 5,
         // with the registry value read at bootstrap only as the fallback when
         // D3DKMT cannot answer.
         adapter = AdapterOf(device11.Get());
@@ -281,13 +279,14 @@ bool TryProxy(IDXGIFactory2* self, IUnknown* device, HWND hwnd, const DXGI_SWAP_
                 bs.mfg_loaded, ArchFromIds(adapter.vendor_id, adapter.device_id) == GpuArch::Ada, adapter.description);
             if (!mfgNote.empty()) LOGW("mfg-unlocker: %s", mfgNote.c_str());
         }
-        // Files come from the bootstrap; add-ons may have loaded since.
+        // Add-ons may have loaded since the bootstrap.
         CompatInputs ci = bs.compat;
         ci.dlss5_bridge_file = LoadedDlss5BridgeFile();
         ci.dlss5_bridge_loaded = !ci.dlss5_bridge_file.empty();
         ci.renodx_dlss5_loaded = GetModuleHandleW(L"renodx-dlss5.addon64") != nullptr;
         ci.nvpresent_caller = nvPresentCaller;
-        compat = EvaluateChainCompat(ci, hags, desc.Width, desc.Height);
+        ci.chain_refusal = ChainShapeRefusal(desc, fullscreenDesc);
+        compat = EvaluateChainCompat(ci, hags);
         in.compat_ok = compat.ok;
     }
     in.streamline_shut_down = StreamlineRuntime::Get().IsShutDown();
@@ -303,15 +302,19 @@ bool TryProxy(IDXGIFactory2* self, IUnknown* device, HWND hwnd, const DXGI_SWAP_
              desc.SampleDesc.Count,
              fullscreenDesc ? "fullscreen desc" : "no fullscreen desc", proxy ? "proxy" : "pass-through: ",
              reason.c_str());
+    if (bs.config.probe)
+        Probe::Get().OnSwapChain(hwnd, desc, fullscreenDesc, in.is_main_window, proxy ? "proxy" : "pass-through: " + reason);
+    // Also for a chain that passes through: the settings row says why.
+    if (in.is_main_window && bs.started) StartUnityHost(hwnd, bs.config);
     if (!proxy) {
         if (in.is_main_window && nvPresentCaller) {
-            // The fix follows the driver profile (review finding B-10): the
-            // window's reason, and in its install.bat case the steps by hand.
+            // The fix follows the driver profile: the refusal's reason, and in
+            // its installer case the steps by hand.
             const CompatInputs& sm = bs.compat;
             const std::string byHand =
-                SmoothMotionFixOf(sm) == SmoothMotionFix::InstallBat
+                SmoothMotionFixOf(sm) == SmoothMotionFix::Installer
                     ? "; by hand: in NVIDIA Profile Inspector, open the \"" +
-                          (sm.sm_profile.empty() ? std::string("Assetto Corsa") : sm.sm_profile) +
+                          (sm.sm_profile.empty() ? std::string("Sons Of The Forest") : sm.sm_profile) +
                           "\" profile, set \"Smooth Motion - Enabled APIs\" (0xB0CC0875) to 5 (its DX11 bit, 2, "
                           "cleared), apply and restart the game"
                     : std::string();
@@ -332,21 +335,14 @@ bool TryProxy(IDXGIFactory2* self, IUnknown* device, HWND hwnd, const DXGI_SWAP_
         InternalCallScope internal;
         // bootstrap_possible implies streamline_ok, so production always takes the Streamline path.
         StreamlineRuntime* streamline = bs.streamline_ok ? &StreamlineRuntime::Get() : nullptr;
-        // M3: CSP's DLSS evaluates reach the presenter through NgxHook; the
-        // camera is the process-wide channel the bootstrap created.
+        // The game's DLSS evaluates reach the presenter through NgxHook; the
+        // camera records come from the process-wide ring (unity_camera.h).
         PresenterEnvironment env;
         env.install_ngx_hook = true;
         env.spoof_loaded = bs.spoof_loaded;
-        env.spoof_panel = bs.spoof_panel;
         env.mfg_loaded = bs.mfg_loaded;
-        env.allow_stretching = bs.compat.allow_stretching.value_or(0) == 1;
-        env.triple_diag = TripleDiagActive(bs.config.triple_diag, bs.compat.camera_mode);
-        env.triple_fg = TripleFgActive(bs.config.triple_fg, bs.config.triple_diag, bs.compat.camera_mode);
-        // Spec 6.9: only a process that owns the panel's status reads its requests.
-        if (PanelStatusChannel::Get().Owned()) {
-            env.status = &PanelStatusChannel::Get();
-            if (PanelControlChannel::Get().Ready()) env.control = &PanelControlChannel::Get();
-        }
+        env.shared = &FgShared::Get();
+        env.probe = bs.config.probe ? &Probe::Get() : nullptr;
         env.config_path = bs.config_path;
         hr = ProxySwapChain::Create(self, device11.Get(), hwnd, desc, fullscreenDesc, bs.config, streamline,
                                     created.GetAddressOf(), &error, env);
@@ -368,8 +364,8 @@ HRESULT STDMETHODCALLTYPE HookCreateSwapChain(IDXGIFactory* self, IUnknown* devi
     if (!original) return DXGI_ERROR_INVALID_CALL;
     const bool external = !IsInternalCall();
     if (external && desc) {
-        // The game's own window at INFO: with MSAA, CSP's chain is not a
-        // flip-model one, and the sample count shows it.
+        // The game's own window at INFO: Unity uses this call only when
+        // CreateSwapChainForHwnd failed.
         LogWrite(IsMainGameWindow(desc->OutputWindow) ? LogLevel::Info : LogLevel::Debug,
                  "CreateSwapChain (legacy): hwnd %p%s, %ux%u, windowed %d, swap effect %d, samples %u: pass-through",
                  static_cast<void*>(desc->OutputWindow), IsMainGameWindow(desc->OutputWindow) ? " (main window)" : "",
@@ -531,31 +527,31 @@ HagsDecision DecideHags(const LUID& luid, const AdapterHags& kmt, bool registryO
     return d;
 }
 
-CompatResult EvaluateChainCompat(CompatInputs inputs, const HagsDecision& hags, unsigned width, unsigned height) {
+CompatResult EvaluateChainCompat(CompatInputs inputs, const HagsDecision& hags) {
     inputs.hags_on = hags.on;
-    CompatResult r = EvaluateCompat(inputs, width, height);
+    CompatResult r = EvaluateCompat(inputs);
     if (r.ok || hags.on) return r;
-    // Rule 10 is the last rule: the refusal is HAGS exactly when HAGS on passes.
+    // Rule 5 is the last rule: the refusal is HAGS exactly when HAGS on passes.
     inputs.hags_on = true;
-    if (EvaluateCompat(inputs, width, height).ok) r.reason += " (" + hags.source + ")";
+    if (EvaluateCompat(inputs).ok) r.reason += " (" + hags.source + ")";
     return r;
 }
 
 std::string RenderAdapterRefusal(const RenderAdapter& adapter) {
-    if (!adapter.known) return "the adapter of CSP's device is unknown (" + adapter.error + ")";
+    if (!adapter.known) return "the adapter of the game's device is unknown (" + adapter.error + ")";
     if (adapter.vendor_id == kNvidiaVendorId) return {};
     char vendor[16];
     std::snprintf(vendor, sizeof(vendor), "0x%04X", adapter.vendor_id);
-    return "CSP renders on " + adapter.description + " (vendor " + vendor +
-           "), not an NVIDIA GPU: set acs.exe to High performance in Windows Settings > System > Display > Graphics, "
-           "and check SELECT_ADAPTER in CSP's dxgi_tweaks.ini";
+    return "the game renders on " + adapter.description + " (vendor " + vendor +
+           "), not an NVIDIA GPU: set SonsOfTheForest.exe to High performance in Windows Settings > System > Display > "
+           "Graphics";
 }
 
 std::string PassThroughReason(const ProxyDecisionInputs& in, const std::string& bootstrapReason,
                               const std::string& adapterReason, const std::string& compatReason) {
     if (in.internal_call) return "internal call";
     if (!in.is_d3d11_device) return "the device is not a D3D11 device";
-    if (!in.is_main_window) return "not the main game window (class acsW)";
+    if (!in.is_main_window) return "not the main game window (class UnityWndClass)";
     if (!in.bootstrap_possible) return bootstrapReason.empty() ? std::string("bridge not possible") : bootstrapReason;
     // Spec 8: after slShutdown the bridge stays off for the rest of the process.
     if (in.streamline_shut_down) return "Streamline already shut down";
@@ -566,14 +562,15 @@ std::string PassThroughReason(const ProxyDecisionInputs& in, const std::string& 
 
 bool IsMainGameWindow(HWND hwnd) {
     if (!hwnd) return false;
-    // Full-size buffer: a truncated longer name such as "acsWindow" must not match.
+    // Full-size buffer: a truncated longer name must not match.
     wchar_t name[257] = {};
     const int n = GetClassNameW(hwnd, name, static_cast<int>(std::size(name)));
     return IsMainGameWindowClassName(name, n);
 }
 
 bool IsMainGameWindowClassName(const wchar_t* name, int length) {
-    return name && length == 4 && std::wmemcmp(name, L"acsW", 4) == 0;
+    constexpr int kLength = 13;
+    return name && length == kLength && std::wmemcmp(name, L"UnityWndClass", kLength) == 0;
 }
 
 HRESULT CallOriginalCreateSwapChainForHwnd(IDXGIFactory2* self, IUnknown* device, HWND hwnd,

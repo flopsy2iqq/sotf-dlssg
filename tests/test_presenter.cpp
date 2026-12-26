@@ -18,12 +18,11 @@
 
 #include "child_process.h"
 #include "d3d12_presenter.h"
-#include "fake_panel.h"
+#include "fg_shared.h"
 #include "fake_nvngx/fake_nvngx.h"
 #include "gpu_test_devices.h"
 #include "log.h"
 #include "ngx_hook.h"
-#include "panel_status.h"
 #include "temp_dir.h"
 #include "test_framework.h"
 
@@ -144,7 +143,7 @@ HRESULT Frame(D3D12Presenter* p, ID3D11DeviceContext* ctx, const Source& src, in
 
 bool PresentOk(HRESULT hr) { return hr == S_OK || hr == DXGI_STATUS_OCCLUDED; }
 
-// CSP's DLSS inputs (spec 4).
+// The game's DLSS inputs.
 struct CaptureSources {
     ComPtr<ID3D11Texture2D> depth;
     ComPtr<ID3D11Texture2D> mvec;
@@ -168,7 +167,7 @@ CaptureSources CreateCaptureSources(ID3D11Device* dev, UINT w, UINT h) {
     return s;
 }
 
-// What NgxHook reports for CSP's evaluate.
+// What NgxHook reports for the game's evaluate.
 NgxEvaluateInputs EvaluateInputs(ID3D11DeviceContext* ctx, const CaptureSources& s) {
     D3D11_TEXTURE2D_DESC desc{};
     s.depth->GetDesc(&desc);
@@ -214,10 +213,10 @@ TEST(Presenter_CreatePresentAndResize) {
         CHECK_EQ(cd.BufferCount, 3u);
         CHECK_EQ(cd.Format, DXGI_FORMAT_R8G8B8A8_UNORM);
         CHECK_EQ(cd.SwapEffect, DXGI_SWAP_EFFECT_FLIP_DISCARD);
-        // CSP's chain is waitable, so the D3D12 chain is too (M1 pacing).
+        // The game's chain is waitable, so the D3D12 chain is too (M1 pacing).
         CHECK((cd.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) != 0);
         CHECK(p->HasLatencyWaitable());
-        // A plain D3D12 chain on CSP's adapter: D3D12 devices are per-adapter
+        // A plain D3D12 chain on the game's adapter: D3D12 devices are per-adapter
         // singletons, so it is the test's own D3D12 device.
         ComPtr<ID3D12Device> dev12;
         CHECK(SUCCEEDED(p->Chain()->GetDevice(IID_PPV_ARGS(&dev12))));
@@ -500,8 +499,8 @@ TEST(Presenter_LogsStatisticsEverySecond) {
     const std::regex full(
         " INFO stats: base_fps=[0-9]+\\.[0-9] presented_fps=[0-9]+\\.[0-9] skipped=0 failed=0 occluded=[0-9]+ "
         "uncopied=0 max_frame_ms=[0-9]+\\.[0-9] max_present_ms=[0-9]+\\.[0-9] bridge_gpu_ms d3d11=[0-9.na/]+ "
-        "d3d12=[0-9.na/]+ fg=off stalls=0 streamline=off reflex=off pcl_problems=0 captures=0 camera_fresh=0 "
-        "tagged=0 fg_frames=0 generated=n/a double_evaluates=0 fg_mult=2 vram_mib=" + vram + " no_evaluate=[1-9][0-9]*\n");
+        "d3d12=[0-9.na/]+ fg=off stalls=0 streamline=off reflex=off pcl_problems=0 captures=0 camera_ok=0 "
+        "tagged=0 fg_frames=0 generated=n/a double_evaluates=0 fg_mult=2 vram_mib=" + vram + " no_evaluate=[1-9][0-9]* camera_by_jitter=0\n");
     CHECK(std::regex_search(log, full));
     // Budget and usage are logged once at creation.
     const std::regex created(d.warp ? " INFO presenter: VRAM " : " INFO presenter: VRAM \\(local\\) budget [1-9][0-9]* MiB, "
@@ -510,7 +509,7 @@ TEST(Presenter_LogsStatisticsEverySecond) {
     // Both copies were timed at least once in a second of frames.
     CHECK(log.find("d3d11=n/a d3d12=n/a") == std::string::npos);
     // The present mode is logged once, when it is first seen.
-    const char* const mode = "present mode: CSP Present(0, 0x0) -> D3D12 Present(0, 0x0), windowed, chain tearing ";
+    const char* const mode = "present mode: game Present(0, 0x0) -> D3D12 Present(0, 0x0), windowed, chain tearing ";
     CHECK(log.find(mode) != std::string::npos);
     CHECK_EQ(log.find(mode), log.rfind(mode));
     CHECK(log.find("presenter created") != std::string::npos);
@@ -565,7 +564,7 @@ TEST(Presenter_FgMultiplierIsAppliedAtTheNextFrame) {
         CHECK(PresentOk(Frame(p.get(), d.ctx11.Get(), src, 2)));
         CHECK_EQ(p->FgMultiplier().requested, 4u);
 
-        // From another thread (the panel's); the last request wins.
+        // From another thread (the settings row's); the last request wins.
         std::thread other([&p] {
             p->SetFgMultiplier(3);
             p->SetFgMultiplier(2);
@@ -771,7 +770,7 @@ TEST(Presenter_FrameReachesTheD3D12BackBuffer) {
 // driver orders the two APIs' accesses to the shared texture; the fence
 // behaviour itself is tested in Coordinator_ACaptureDoesNotReleaseTheWait-
 // ForTheD3D12Queue.)
-TEST(Presenter_ACaptureKeepsCspWaitingForTheD3D12Copy) {
+TEST(Presenter_ACaptureKeepsTheGameWaitingForTheD3D12Copy) {
     sfg_test::GpuTestDevices d;
     if (!GetDevices(&d)) return;
     sfg_test::TempDir dir(L"presenter_capture_wait");
@@ -824,15 +823,9 @@ TEST(Presenter_ACaptureKeepsCspWaitingForTheD3D12Copy) {
     CHECK(log.find("D3D12 stall:") == std::string::npos);  // the watchdog never fired
 }
 
-// ---------------------------------------------------------------- the panel (spec 6.9)
+// ---------------------------------------------------------------- the settings row
 
 namespace {
-
-std::wstring PanelSectionName(const wchar_t* kind) {
-    static std::atomic<unsigned> counter{0};
-    return std::wstring(L"Local\\SotfDlssg.") + kind + L".presenter." + std::to_wstring(GetCurrentProcessId()) + L"." +
-           std::to_wstring(counter++);
-}
 
 size_t Count(const std::string& text, const std::string& piece) {
     size_t n = 0;
@@ -842,235 +835,69 @@ size_t Count(const std::string& text, const std::string& piece) {
 
 }  // namespace
 
-// The Lua app's requests reach the presenter through the control section
-// at the start of every frame; the presenter publishes its state into the
-// status section. The plain path has no Streamline, so DLSS-G is
-// unavailable (kPanelProxyNoFg), but the switches and the save work the same.
-TEST(Presenter_AppliesPanelRequestsAndPublishesItsStatus) {
+// The settings row's side (fg_shared.h): a request turns DLSS-G off, or on at
+// a multiplier, at the next frame, and a saved one lands in sotf-dlssg.ini
+// key by key. Without Streamline DLSS-G itself is not available; the switches
+// and the save work the same.
+TEST(Presenter_TakesTheSettingsRowsRequests) {
     sfg_test::GpuTestDevices d;
     if (!GetDevices(&d)) return;
-    sfg_test::TempDir dir(L"presenter_panel");
+    sfg_test::TempDir dir(L"presenter_row");
+    const std::wstring ini = dir.Str() + L"\\sotf-dlssg.ini";
     const std::wstring logPath = dir.Str() + L"\\bridge.log";
-    const std::wstring iniPath =
-        dir.Write(L"sotf-dlssg.ini", "[bridge]\r\nstart_with_fg=1\r\nlog_level=info\r\n").wstring();
-    const std::wstring statusName = PanelSectionName(L"Status");
-    const std::wstring controlName = PanelSectionName(L"Control");
-    PanelStatusChannel status(statusName.c_str());
-    PanelControlChannel control(controlName.c_str());
-    std::string err;
-    REQUIRE(status.Create(&err));
-    REQUIRE(control.Create(&err));
-    testapp::FakePanel panel;
-    REQUIRE(panel.Open(statusName.c_str(), controlName.c_str(), &err));
-    // A request from before the presenter existed is never applied.
-    panel.Request(false, true, true, true);
+    sfg_test::WriteAll(ini, "[bridge]\r\n; mine\r\nstart_with_fg=1\r\nlog_level=info\r\n");
     REQUIRE(LogOpen(logPath, LogLevel::Info));
-    StatusLayout s{};
-    uint32_t beatBefore = 0;
-    uint32_t beatAfter = 0;
+    FgShared shared;
     {
-        GameWindow window(320, 180);
+        GameWindow window(640, 360);
         REQUIRE(window.Get() != nullptr);
         PresenterCreateInfo info;
         info.device11 = d.device11.Get();
         info.hwnd = window.Get();
-        info.game_desc = GameDesc(320, 180);
-        info.config.start_with_fg = true;
-        info.env.status = &status;
-        info.env.control = &control;
-        info.env.config_path = iniPath;
+        info.game_desc = GameDesc(640, 360);
+        info.env.shared = &shared;
+        info.env.config_path = ini;
+        std::string err;
         auto p = D3D12Presenter::Create(info, &err);
         if (!p) std::printf("  D3D12Presenter::Create: %s\n", err.c_str());
         REQUIRE(p != nullptr);
-        Source src = CreateSource(d.device11.Get(), 320, 180);
+        FgStatus s = shared.Status();
+        CHECK(s.availability == FgAvailability::ProxyNoFg);
+        CHECK(s.fgUserOn);
+        CHECK(!s.gpuName.empty());
+        Source src = CreateSource(d.device11.Get(), 640, 360);
         REQUIRE(src.rtv);
-        const auto frames = [&](int n) {
-            for (int i = 0; i < n; ++i) CHECK(PresentOk(Frame(p.get(), d.ctx11.Get(), src, i)));
-        };
 
-        REQUIRE(panel.ReadStatus(&s));
-        CHECK_EQ(s.bridgeState, static_cast<uint32_t>(kPanelProxyNoFg));
-        CHECK_EQ(s.fgUserOn, 1u);
-        CHECK_EQ(s.fgOn, 0u);
-        CHECK_EQ(s.startWithFg, 1u);
-        CHECK_EQ(s.controlApplied, panel.Counter());  // the baseline, not applied
-        CHECK(!TextOf(s.stateReason).empty());
-        CHECK(!TextOf(s.gpuName).empty());
-        CHECK(TextOf(s.hotkey) == "Ctrl+F10");
-        CHECK(TextOf(s.reason) == "not supported on this adapter");
-        CHECK_EQ(s.fgMultRequested, 2u);
-        CHECK_EQ(s.fgMultUsed, 2u);
-        CHECK_EQ(s.fgMultMax, 0u);  // Streamline was never asked on the plain path
-        CHECK(TextOf(s.fgMultNote).empty());
-        CHECK(TextOf(s.vramNote).empty());
-        CHECK(TextOf(s.restartNote).empty());
-        frames(3);
-        REQUIRE(panel.ReadStatus(&s));
-        CHECK_EQ(s.fgUserOn, 1u);
-        CHECK_EQ(s.cameraFlipHandedness, 0u);
-
-        // Off, as the switch in the window does it.
-        panel.Request(false, false, false, false);
-        frames(1);
-        REQUIRE(panel.ReadStatus(&s));
-        CHECK_EQ(s.controlApplied, panel.Counter());
-        CHECK_EQ(s.fgUserOn, 0u);
-        CHECK(TextOf(s.reason) == "off by the user (panel)");
-
-        // A camera switch; the DLSS-G switch stays off.
-        panel.Request(false, true, false, false);
-        frames(1);
-        REQUIRE(panel.ReadStatus(&s));
-        CHECK_EQ(s.cameraFlipHandedness, 1u);
-        CHECK_EQ(s.cameraNegateSide, 0u);
-        CHECK_EQ(s.fgUserOn, 0u);
-
-        // A request the app is still writing (odd seq) waits for the next frame.
-        panel.Request(false, true, true, false);
-        const uint32_t seq = panel.ControlSeq();
-        panel.SetControlSeqForTest(seq - 1);
-        frames(2);
-        REQUIRE(panel.ReadStatus(&s));
-        CHECK_EQ(s.cameraNegateSide, 0u);
-        CHECK(s.controlApplied != panel.Counter());
-        panel.SetControlSeqForTest(seq);
-        frames(1);
-        REQUIRE(panel.ReadStatus(&s));
-        CHECK_EQ(s.cameraNegateSide, 1u);
-        panel.Request(false, true, false, false);
-        frames(1);
-
-        // 3X, as the window's button asks for it: through SetFgMultiplier,
-        // applied and published in the same frame.
-        panel.Request(false, true, false, false, 3);
-        frames(1);
-        REQUIRE(panel.ReadStatus(&s));
-        CHECK_EQ(s.controlApplied, panel.Counter());
-        CHECK_EQ(s.fgMultRequested, 3u);
-        CHECK_EQ(s.fgMultUsed, 3u);
-        CHECK(TextOf(s.fgMultNote).empty());
-        CHECK_EQ(p->FgMultiplier().requested, 3u);
-        CHECK(TextOf(s.restartNote).empty());  // applied at once
-
-        // Save as default: the current switches go into sotf-dlssg.ini.
-        panel.Request(false, true, false, true, 3);
-        frames(1);
-        REQUIRE(panel.ReadStatus(&s));
-        CHECK_EQ(s.saveCounter, panel.Counter());
-        CHECK_EQ(s.saveOk, 1u);
-        CHECK_EQ(s.startWithFg, 0u);
-        CHECK(TextOf(s.restartNote) ==
-              "Saved. start_with_fg and the other saved switches apply the next time the game starts.");
-        CHECK(sfg_test::ReadAll(iniPath) ==
-              "[bridge]\r\nstart_with_fg=0\r\nlog_level=info\r\ncamera_flip_handedness=1\r\ncamera_negate_side=0\r\n"
-              "fg_multiplier=3\r\n");
-
-        // On again; then the same state once more changes nothing.
-        panel.Request(true, true, false, false);
-        frames(1);
-        panel.Request(true, true, false, false);
-        frames(1);
-        REQUIRE(panel.ReadStatus(&s));
-        CHECK_EQ(s.controlApplied, panel.Counter());
-        CHECK_EQ(s.fgUserOn, 1u);
-        CHECK_EQ(s.cameraFlipHandedness, 1u);
-        // Requests without a multiplier (0, an older window) keep 3X, and the
-        // note of the save stays for the session.
-        CHECK_EQ(s.fgMultRequested, 3u);
-        CHECK(!TextOf(s.restartNote).empty());
-
-        // Without requests the statistics path keeps the heartbeat going.
-        beatBefore = s.heartbeat;
-        const ULONGLONG start = GetTickCount64();
-        for (int i = 0; GetTickCount64() - start < 1300; ++i) {
-            CHECK(PresentOk(Frame(p.get(), d.ctx11.Get(), src, i)));
-            Sleep(2);
-        }
-        REQUIRE(panel.ReadStatus(&s));
-        beatAfter = s.heartbeat;
-        CHECK(s.baseFps > 0.0f);
-    }
-    LogClose();
-    d.ctx11->ClearState();
-    d.ctx11->Flush();
-    std::printf("  heartbeat %u -> %u\n", beatBefore, beatAfter);
-    CHECK(beatAfter > beatBefore);
-    // Released: the next chain passes through (spec 6.3 "Final Release").
-    REQUIRE(panel.ReadStatus(&s));
-    CHECK_EQ(s.bridgeState, static_cast<uint32_t>(kPanelPassThrough));
-    CHECK_EQ(s.fgOn, 0u);
-    CHECK(TextOf(s.stateReason) == "the game's swap chain was released");
-
-    const std::string log = sfg_test::ReadAll(logPath);
-    CHECK_EQ(Count(log, " INFO fg: panel -> off\n"), 1u);
-    CHECK_EQ(Count(log, " INFO fg: panel -> on\n"), 1u);
-    CHECK_EQ(Count(log, " INFO panel: camera_flip_handedness 0 -> 1\n"), 1u);
-    CHECK_EQ(Count(log, " INFO panel: camera_negate_side 0 -> 1\n"), 1u);
-    CHECK_EQ(Count(log, " INFO panel: camera_negate_side 1 -> 0\n"), 1u);
-    std::string narrowIni;
-    for (wchar_t c : iniPath) narrowIni.push_back(static_cast<char>(c));
-    CHECK_EQ(Count(log, " INFO fg: multiplier 2X -> 3X requested\n"), 1u);
-    CHECK_EQ(Count(log, "fg: multiplier "), 1u);
-    CHECK_EQ(Count(log, " INFO panel: saved start_with_fg=0 camera_flip_handedness=1 camera_negate_side=0 "
-                        "fg_multiplier=3 to " +
-                            narrowIni + "\n"),
-             1u);
-    if (Count(log, "fg: panel -> ") != 2) std::printf("  log:\n%s\n", log.c_str());
-}
-
-// A failed save is reported in the status and the log, and changes nothing.
-TEST(Presenter_ReportsAFailedSaveAsDefault) {
-    sfg_test::GpuTestDevices d;
-    if (!GetDevices(&d)) return;
-    sfg_test::TempDir dir(L"presenter_panel_save");
-    const std::wstring logPath = dir.Str() + L"\\bridge.log";
-    const std::wstring iniPath = dir.Str() + L"\\sotf-dlssg.ini";
-    REQUIRE(CreateDirectoryW(iniPath.c_str(), nullptr));  // a folder where the file should be
-    const std::wstring statusName = PanelSectionName(L"Status");
-    const std::wstring controlName = PanelSectionName(L"Control");
-    PanelStatusChannel status(statusName.c_str());
-    PanelControlChannel control(controlName.c_str());
-    std::string err;
-    REQUIRE(status.Create(&err));
-    REQUIRE(control.Create(&err));
-    testapp::FakePanel panel;
-    REQUIRE(panel.Open(statusName.c_str(), controlName.c_str(), &err));
-    REQUIRE(LogOpen(logPath, LogLevel::Info));
-    StatusLayout s{};
-    {
-        GameWindow window(160, 90);
-        REQUIRE(window.Get() != nullptr);
-        PresenterCreateInfo info;
-        info.device11 = d.device11.Get();
-        info.hwnd = window.Get();
-        info.game_desc = GameDesc(160, 90);
-        info.env.status = &status;
-        info.env.control = &control;
-        info.env.config_path = iniPath;
-        auto p = D3D12Presenter::Create(info, &err);
-        REQUIRE(p != nullptr);
-        Source src = CreateSource(d.device11.Get(), 160, 90);
-        REQUIRE(src.rtv);
-        panel.Request(true, false, false, true);
+        CHECK(shared.Request(0, true));
         CHECK(PresentOk(Frame(p.get(), d.ctx11.Get(), src, 0)));
-        REQUIRE(panel.ReadStatus(&s));
-        CHECK_EQ(s.saveCounter, panel.Counter());
-        CHECK_EQ(s.saveOk, 0u);
-        CHECK_EQ(s.startWithFg, 1u);
-        CHECK(TextOf(s.restartNote).empty());  // nothing was saved
+        s = shared.Status();
+        CHECK(!s.fgUserOn);
+        CHECK_EQ(FgChoiceOf(s), 0u);
+        CHECK_EQ(sfg_test::ReadAll(ini), std::string("[bridge]\r\n; mine\r\nstart_with_fg=0\r\nlog_level=info\r\n"));
+
+        CHECK(shared.Request(3, true));
+        CHECK(PresentOk(Frame(p.get(), d.ctx11.Get(), src, 1)));
+        s = shared.Status();
+        CHECK(s.fgUserOn);
+        CHECK_EQ(s.multRequested, 3u);
+        const std::string saved = sfg_test::ReadAll(ini);
+        CHECK(saved.find("start_with_fg=1\r\n") != std::string::npos);
+        CHECK(saved.find("fg_multiplier=3") != std::string::npos);
+        CHECK(saved.find("; mine\r\n") != std::string::npos);
+
+        // Not saved: only this session.
+        CHECK(shared.Request(2, false));
+        CHECK(PresentOk(Frame(p.get(), d.ctx11.Get(), src, 2)));
+        CHECK_EQ(shared.Status().multRequested, 2u);
+        CHECK_EQ(sfg_test::ReadAll(ini), saved);
     }
+    // Every later chain passes through.
+    CHECK(shared.Status().availability == FgAvailability::PassThrough);
     LogClose();
     d.ctx11->ClearState();
     d.ctx11->Flush();
     const std::string log = sfg_test::ReadAll(logPath);
-    CHECK_EQ(Count(log, " WARN panel: Save as default failed: "), 1u);
-}
-
-// Without the channels (the unit tests' default) the presenter publishes
-// nothing and reads no requests.
-TEST(Presenter_PanelChannelsAreOffByDefault) {
-    PresenterEnvironment env;
-    CHECK(env.status == nullptr);
-    CHECK(env.control == nullptr);
-    CHECK(env.config_path.empty());
+    CHECK_EQ(Count(log, " INFO fg: settings menu -> off\n"), 1u);
+    CHECK_EQ(Count(log, " INFO fg: settings menu -> on\n"), 1u);
+    CHECK_EQ(Count(log, " INFO settings menu: saved "), 2u);
 }

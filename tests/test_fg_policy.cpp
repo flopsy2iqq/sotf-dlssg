@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <string>
 
-#include "camera_layout.h"
 #include "config.h"
 #include "fg_policy.h"
 #include "test_framework.h"
@@ -21,7 +20,6 @@ FgGateInputs AllowAll() {
     in.supported = true;
     in.captured = true;
     in.cameraOk = true;
-    in.cameraFresh = true;
     in.constantsOk = true;
     return in;
 }
@@ -53,7 +51,7 @@ TEST(FgGate_EachConditionTurnsItOffWithItsReason) {
         // Review finding F6: DLSS-G off while the game window is minimized.
         {"minimized", [](FgGateInputs* in) { in->windowMinimized = true; }, "game window minimized", true},
         {"aspect", [](FgGateInputs* in) { in->aspectRefusal = "aspect: x"; }, "aspect: x", false},
-        {"no evaluate", [](FgGateInputs* in) { in->captured = false; }, "no DLSS evaluate this frame", true},
+        {"no evaluate", [](FgGateInputs* in) { in->captured = false; }, "turn on DLSS in the game's graphics settings", true},
         {"no capture",
          [](FgGateInputs* in) {
              in->captured = false;
@@ -73,16 +71,7 @@ TEST(FgGate_EachConditionTurnsItOffWithItsReason) {
              in->cameraReason = "not written";
          },
          "camera: not written", true},
-        {"camera stale", [](FgGateInputs* in) { in->cameraFresh = false; }, "camera not fresh", true},
-        {"paused", [](FgGateInputs* in) { in->cameraFlags = kCamPaused; }, "game paused", true},
-        {"menu", [](FgGateInputs* in) { in->cameraFlags = kCamMainMenu; }, "menu open", true},
-        // An OverTake reviewer: a CSP accumulation screenshot (a motion shot)
-        // taken with frame generation on comes out very low quality.
-        {"screenshot", [](FgGateInputs* in) { in->cameraFlags = kCamScreenshot; },
-         "accumulation screenshot in progress", true},
-        {"vr", [](FgGateInputs* in) { in->cameraFlags = kCamVR; }, "VR or triple-screen", true},
-        {"triple", [](FgGateInputs* in) { in->cameraFlags = kCamTriple; }, "VR or triple-screen", true},
-        {"custom", [](FgGateInputs* in) { in->cameraFlags = kCamCustomMode; }, "custom rendering mode", true},
+        {"menu", [](FgGateInputs* in) { in->pauseReason = "a menu is open"; }, "a menu is open", false},
         {"constants",
          [](FgGateInputs* in) {
              in->constantsOk = false;
@@ -104,63 +93,6 @@ TEST(FgGate_EachConditionTurnsItOffWithItsReason) {
     }
 }
 
-// The triple-screen diagnostics ([debug] triple_diag=1 in triple-screen
-// mode) keep DLSS-G off for the whole session, before every other reason.
-TEST(FgGate_TripleDiagnosticsKeepItOffFirst) {
-    FgGateInputs in;  // everything false
-    in.tripleDiag = true;
-    FgGateResult r = DecideFg(in);
-    CHECK(!r.on && !r.perFrame);
-    CHECK_EQ(r.reason, std::string(kTripleDiagFgReason));
-    in = AllowAll();
-    in.tripleDiag = true;
-    r = DecideFg(in);
-    CHECK(!r.on && Contains(r.reason, "triple_diag=1"));
-    CHECK(std::string(kTripleDiagFgReason).size() < 160);
-}
-
-// [experimental] triple_fg=1 (1.3.0): triple-screen mode runs frame
-// generation like one screen: the single view (a chase camera) and the
-// triple view of flat, symmetric screens, for which the CSP app writes one
-// camera for the whole frame. An angled or asymmetric layout keeps it off
-// with its own reason, frame by frame. VR is unchanged.
-TEST(FgGate_TripleFgRunsFlatTripleScreens) {
-    FgGateInputs in = AllowAll();
-    in.tripleFg = true;
-    in.cameraFlags = kCamTriple;
-    CHECK(DecideFg(in).on);
-    in.cameraFlags = kCamTriple | kCamTripleFlat;
-    CHECK(DecideFg(in).on);
-    in.cameraFlags = kCamTriple | kCamTripleLayout;
-    FgGateResult r = DecideFg(in);
-    CHECK(!r.on && r.perFrame);
-    CHECK_EQ(r.reason, std::string(kTripleLayoutFgReason));
-    CHECK(std::string(kTripleLayoutFgReason).size() < 160);
-    CHECK(Contains(r.reason, "flat, symmetric screens"));
-    in.cameraFlags = kCamVR;
-    CHECK(Contains(DecideFg(in).reason, "VR or triple-screen"));
-    // Without the switch, triple-screen mode stays off as before.
-    in.tripleFg = false;
-    in.cameraFlags = kCamTriple | kCamTripleFlat;
-    CHECK(Contains(DecideFg(in).reason, "VR or triple-screen"));
-    // The diagnostics win.
-    in.tripleFg = true;
-    in.tripleDiag = true;
-    CHECK_EQ(DecideFg(in).reason, std::string(kTripleDiagFgReason));
-    // tag_without_fg names the layout too.
-    in = AllowAll();
-    in.tripleFg = true;
-    in.supported = false;
-    in.cameraFlags = kCamTriple | kCamTripleLayout;
-    CHECK_EQ(TagPathReason(in, DecideFg(in), true), std::string(kTripleLayoutFgReason));
-}
-
-TEST(FgGate_ReplayAndCameraJumpDoNotTurnItOff) {
-    FgGateInputs in = AllowAll();
-    in.cameraFlags = kCamReplay | kCamJumped;
-    CHECK(DecideFg(in).on);
-}
-
 TEST(FgGate_FirstFailingConditionIsReported) {
     // Support beats everything (the user's switch cannot fix it); the user's
     // switch beats per-frame reasons; a missing capture beats the camera.
@@ -169,7 +101,7 @@ TEST(FgGate_FirstFailingConditionIsReported) {
     in.supported = true;
     CHECK(Contains(DecideFg(in).reason, "off by the user"));
     in.userOn = true;
-    CHECK(Contains(DecideFg(in).reason, "no DLSS evaluate"));
+    CHECK(Contains(DecideFg(in).reason, "does not use DLSS"));
     in.captured = true;
     in.mvScaleMissing = true;
     CHECK(Contains(DecideFg(in).reason, "MV scale missing"));
@@ -187,17 +119,14 @@ TEST(FgGate_TagWithoutFg) {
     CHECK(!off.on);
     CHECK(!ShouldTag(in, off, false));
     CHECK(ShouldTag(in, off, true));
-    in.cameraFresh = false;
-    CHECK(!ShouldTag(in, DecideFg(in), true));
-    in.cameraFresh = true;
     in.captured = false;
     CHECK(!ShouldTag(in, DecideFg(in), true));
     in.captured = true;
     in.constantsOk = false;
     CHECK(!ShouldTag(in, DecideFg(in), true));
-    // A paused camera still tags with tag_without_fg (only the inputs matter).
+    // A paused game still tags with tag_without_fg (only the inputs matter).
     in.constantsOk = true;
-    in.cameraFlags = kCamPaused;
+    in.pauseReason = "a menu is open";
     CHECK(ShouldTag(in, DecideFg(in), true));
 }
 
@@ -231,7 +160,7 @@ TEST(FgGate_TagPathReasonNamesThePerFrameReasonBehindALastingOne) {
     CHECK(TagPathReason(in, DecideFg(in), true).empty());
     // When the gate's own reason is per frame, it is already the WARN.
     FgGateInputs pf = AllowAll();
-    pf.cameraFresh = false;
+    pf.cameraOk = false;
     const FgGateResult stale = DecideFg(pf);
     CHECK(stale.perFrame);
     CHECK(TagPathReason(pf, stale, true).empty());
@@ -388,7 +317,7 @@ TEST(FgText_UnsupportedAdapter) {
              "DLSS-G is not supported on this adapter (" + why + ")");
     CHECK_EQ(DlssgUnsupportedMessage(why, SpoofGpu::AmpereSm86, false),
              "DLSS-G is not supported on this adapter (" + why +
-                 "); RTX 30 or RTX 2050 (Ampere SM86) needs dlssg_for_sm86 (version.dll) in the game folder");
+                 "); RTX 30 or RTX 2050 (Ampere SM86) needs dlssg_for_sm86, which install.bat adds");
     // With the spoof loaded the hint would be wrong: something else failed.
     CHECK_EQ(DlssgUnsupportedMessage(why, SpoofGpu::AmpereSm86, true),
              "DLSS-G is not supported on this adapter (" + why + ")");
@@ -396,7 +325,7 @@ TEST(FgText_UnsupportedAdapter) {
     // a refusal is what the testers should report.
     CHECK_EQ(DlssgUnsupportedMessage(why, SpoofGpu::TuringRtx, false),
              "DLSS-G is not supported on this adapter (" + why +
-                 "); RTX 20 needs dlssg_for_sm86 (version.dll) in the game folder (experimental on RTX 20)");
+                 "); RTX 20 needs dlssg_for_sm86, which install.bat adds (experimental on RTX 20)");
     CHECK_EQ(DlssgUnsupportedMessage(why, SpoofGpu::TuringRtx, true),
              "DLSS-G is not supported on this adapter (" + why +
                  "); dlssg_for_sm86 is loaded, but RTX 20 support is experimental: please report this with "
@@ -415,13 +344,11 @@ TEST(FgText_StatusNames) {
 }
 
 TEST(FgText_RuntimeAspectRefusal) {
-    // ALLOW_STRETCHING=1: CSP stretches, nothing is letterboxed.
-    CHECK(RuntimeAspectRefusal(true, 1920, 1080, 1280, 1024).empty());
-    // Same aspect, other size (CSP supersampling): allowed.
-    CHECK(RuntimeAspectRefusal(false, 2560, 1440, 1920, 1080).empty());
+    // Same aspect, other size: allowed.
+    CHECK(RuntimeAspectRefusal(2560, 1440, 1920, 1080).empty());
     // Unknown output size: nothing to compare.
-    CHECK(RuntimeAspectRefusal(false, 0, 0, 1920, 1080).empty());
-    const std::string r = RuntimeAspectRefusal(false, 1920, 1080, 1280, 1024);
+    CHECK(RuntimeAspectRefusal(0, 0, 1920, 1080).empty());
+    const std::string r = RuntimeAspectRefusal(1920, 1080, 1280, 1024);
     CHECK_EQ(r, std::string("aspect: the DLSS output 1920x1080 differs from the window 1280x1024 (letterboxed "
                             "output is not supported)"));
 }
@@ -867,8 +794,8 @@ TEST(VramAuto_ASmallShortfallAt2XIsTight) {
     CHECK(!d.check.ok);
     CHECK(!d.tight);
     CHECK_EQ(d.check.reason, std::string("video memory: need 380 MiB, free 346 MiB"));
-    CHECK_EQ(d.note, std::string("not enough video memory: frame generation needs 380 MiB, 346 MiB free; lower CSP "
-                                 "texture quality, shadows or the render resolution"));
+    CHECK_EQ(d.note, std::string("not enough video memory: frame generation needs 380 MiB, 346 MiB free; lower the game's "
+                              "texture quality, shadows or the DLSS quality mode"));
 }
 
 TEST(VramAuto_ALargerShortfallKeepsDlssgOffWithAnActionableReason) {
@@ -878,8 +805,8 @@ TEST(VramAuto_ALargerShortfallKeepsDlssgOffWithAnActionableReason) {
     CHECK(!d.check.ok);
     CHECK(!d.tight);
     const std::string text =
-        "not enough video memory: frame generation needs 380 MiB, 100 MiB free; lower CSP texture quality, shadows "
-        "or the render resolution";
+        "not enough video memory: frame generation needs 380 MiB, 100 MiB free; lower the game's texture quality, shadows "
+        "or the DLSS quality mode";
     CHECK_EQ(d.check.reason, text);
     CHECK_EQ(d.note, text);
     CHECK(text.size() < 160u);  // fits the status record's reason
@@ -913,8 +840,8 @@ TEST(VramAuto_TheToleranceBoundaries) {
 // below), so no note asks the user to do it.
 TEST(VramNumber_ARefusalKeepsTheReasonOfBeforeAndSaysWhatToLower) {
     constexpr uint64_t MiB = 1024ull * 1024ull;
-    const std::string lower = "not enough video memory: frame generation needs 795 MiB, 346 MiB free; lower CSP "
-                              "texture quality, shadows or the render resolution";
+    const std::string lower = "not enough video memory: frame generation needs 795 MiB, 346 MiB free; lower the game's "
+                              "texture quality, shadows or the DLSS quality mode";
     VramMultiplierDecision d =
         DecideVramMultiplier(2, CheckVideoMemory(3500 * MiB, 3154 * MiB, 283 * MiB, 512), nullptr, false);
     CHECK(!d.check.ok);
@@ -933,8 +860,8 @@ TEST(VramNumber_ARefusalKeepsTheReasonOfBeforeAndSaysWhatToLower) {
     CHECK_EQ(d.note, lower);
     // Where auto would not run it either, the same kind of note.
     d = DecideVramMultiplier(2, CheckVideoMemory(3500 * MiB, 3400 * MiB, 283 * MiB, 512), nullptr, false);
-    CHECK_EQ(d.note, std::string("not enough video memory: frame generation needs 795 MiB, 100 MiB free; lower CSP "
-                                 "texture quality, shadows or the render resolution"));
+    CHECK_EQ(d.note, std::string("not enough video memory: frame generation needs 795 MiB, 100 MiB free; lower the game's "
+                              "texture quality, shadows or the DLSS quality mode"));
 }
 
 // A small output (a 1280x720 window) needs little, less than the 128 MiB
@@ -948,8 +875,8 @@ TEST(VramAuto_NothingFreeIsNeverTight) {
     const VramMultiplierDecision d = DecideVramMultiplier(2, none, nullptr, true);
     CHECK(!d.check.ok);
     CHECK(!d.tight);
-    CHECK_EQ(d.note, std::string("not enough video memory: frame generation needs 120 MiB, 0 MiB free; lower CSP "
-                                 "texture quality, shadows or the render resolution"));
+    CHECK_EQ(d.note, std::string("not enough video memory: frame generation needs 120 MiB, 0 MiB free; lower the game's "
+                              "texture quality, shadows or the DLSS quality mode"));
     // 59 MiB free for 120 MiB is not enough; 60 MiB, half of it, is tight.
     CHECK(!DecideVramMultiplier(2, CheckVideoMemory(3500 * MiB, 3441 * MiB, 120 * MiB, 0), nullptr, true).tight);
     CHECK(DecideVramMultiplier(2, CheckVideoMemory(3500 * MiB, 3440 * MiB, 120 * MiB, 0), nullptr, true).tight);

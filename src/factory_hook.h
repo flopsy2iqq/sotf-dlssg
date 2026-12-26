@@ -37,7 +37,7 @@ struct ProxyDecisionInputs {
 bool ShouldProxy(const ProxyDecisionInputs& in);
 
 // HAGS for the compatibility decision of one main-window swap chain (rule
-// 10): the state of the adapter of CSP's D3D11 device, identified by its LUID.
+// 5): the state of the adapter of the game's D3D11 device, identified by its LUID.
 struct HagsDecision {
     bool on = false;
     // "D3DKMT for LUID <HHHHHHHH:LLLLLLLL>", or, when D3DKMT has no answer,
@@ -49,9 +49,9 @@ struct HagsDecision {
 HagsDecision DecideHags(const LUID& luid, const AdapterHags& kmt, bool registryOn);
 
 // Pure: EvaluateCompat on the bootstrap's inputs with hags_on = hags.on. When
-// rule 10 refuses, its reason keeps the rule's text and names the source:
+// rule 5 refuses, its reason keeps the rule's text and names the source:
 // "hardware-accelerated GPU scheduling is off (<hags.source>)".
-CompatResult EvaluateChainCompat(CompatInputs inputs, const HagsDecision& hags, unsigned width, unsigned height);
+CompatResult EvaluateChainCompat(CompatInputs inputs, const HagsDecision& hags);
 
 // Test hook, read for every main-window swap chain: SOTFDLSSG_DEBUG_HAGS=off
 // replaces D3DKMT's HAGS answer with off, SOTFDLSSG_DEBUG_HAGS=fail makes the
@@ -59,7 +59,7 @@ CompatResult EvaluateChainCompat(CompatInputs inputs, const HagsDecision& hags, 
 // other value is ignored with a WARN.
 constexpr wchar_t kDebugHagsEnv[] = L"SOTFDLSSG_DEBUG_HAGS";
 
-// The adapter of CSP's D3D11 device (IDXGIDevice::GetAdapter). Its LUID is
+// The adapter of the game's D3D11 device (IDXGIDevice::GetAdapter). Its LUID is
 // the identity every per-adapter decision uses; never EnumAdapters(0) or the
 // outputs of a GPU, which on a hybrid laptop belong to the integrated GPU.
 struct RenderAdapter {
@@ -73,10 +73,10 @@ struct RenderAdapter {
 
 // Pure: empty when the adapter is NVIDIA (vendor 0x10DE); otherwise the
 // pass-through reason:
-//   "CSP renders on <description> (vendor 0xVVVV), not an NVIDIA GPU: set
-//    acs.exe to High performance in Windows Settings > System > Display > Graphics,
-//    and check SELECT_ADAPTER in CSP's dxgi_tweaks.ini"
-// or, for an unknown adapter, "the adapter of CSP's device is unknown (<error>)".
+//   "the game renders on <description> (vendor 0xVVVV), not an NVIDIA GPU: set
+//    SonsOfTheForest.exe to High performance in Windows Settings > System >
+//    Display > Graphics"
+// or, for an unknown adapter, "the adapter of the game's device is unknown (<error>)".
 std::string RenderAdapterRefusal(const RenderAdapter& adapter);
 
 // Pure: why a swap chain passes through, empty when ShouldProxy(in). In
@@ -86,9 +86,11 @@ std::string RenderAdapterRefusal(const RenderAdapter& adapter);
 std::string PassThroughReason(const ProxyDecisionInputs& in, const std::string& bootstrapReason,
                               const std::string& adapterReason, const std::string& compatReason);
 
-// Window class name is exactly "acsW" (case-sensitive).
+// Unity's player window: the class name is exactly "UnityWndClass"
+// (case-sensitive).
 bool IsMainGameWindow(HWND hwnd);
-// The name test of IsMainGameWindow: name[0..length) is exactly "acsW".
+// The name test of IsMainGameWindow: name[0..length) is exactly
+// "UnityWndClass".
 // Separate because GetClassNameW reports the spelling of the session-wide
 // class atom, which another process may have registered first.
 bool IsMainGameWindowClassName(const wchar_t* name, int length);

@@ -13,9 +13,17 @@
 //    a cs_5_0 blit (compiled at build time) from a typed SRV of the source;
 //  - motion vectors: the source's typed format (a TYPELESS source gets the
 //    typed format of its family, see MvecFormat), BIND_SHADER_RESOURCE,
-//    written by a copy of subresource 0.
+//    written by a copy of subresource 0, or by a second blit when mirrored
+//    (then with BIND_UNORDERED_ACCESS too).
 //
-// Threading: everything runs on the render thread (CSP's immediate context).
+// Mirroring. Unity renders its textures upside down in memory on D3D (row 0
+// is the bottom of the picture) and HDRP flips the picture only when it
+// writes the back buffer. DLSS does not care, but DLSS-G compares depth and
+// motion vectors with the back buffer, so CaptureRegion::flip mirrors the
+// rendered region (0,0)-(width,height) of both, which can be smaller than the
+// textures. The caller negates the y of the jitter and of the MV scale.
+//
+// Threading: everything runs on Unity's render thread (the immediate context).
 // Nothing here waits on or signals a fence; the caller does (spec 7 step 2).
 #include <windows.h>
 #include <d3d11_4.h>
@@ -45,6 +53,13 @@ DepthFormatInfo DepthSourceFormat(DXGI_FORMAT source);
 // depth formats.
 DXGI_FORMAT TypedMvecFormat(DXGI_FORMAT source);
 
+// The part of the sources Copy delivers. 0x0 is the whole texture.
+struct CaptureRegion {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    bool flip = false;
+};
+
 class CaptureSlots {
 public:
     static constexpr uint32_t kSlots = 3;
@@ -73,8 +88,9 @@ public:
     // context of device11 (a deferred context is refused). The slot must
     // Match the sources. No fence is signalled here.
     //  - motion vectors: CopySubresourceRegion of subresource 0, which is
-    //    CopyResource for CSP's single-mip textures and also takes a source
+    //    CopyResource for single-mip textures and also takes a source
     //    with more mips;
+    //    With region.flip: the mvec blit of the region from an SRV of the source;
     //  - depth: cs_5_0 blit, Dispatch((w+7)/8, (h+7)/8), from a typed SRV of
     //    the source to the slot's R32_FLOAT UAV. SRV format by source format:
     //      R32_TYPELESS, R32_FLOAT, D32_FLOAT        -> R32_FLOAT
@@ -83,26 +99,35 @@ public:
     //      R32G8X24_TYPELESS, D32_FLOAT_S8X24_UINT   -> R32_FLOAT_X8X24_TYPELESS
     //    A source without BIND_SHADER_RESOURCE (every typed depth format) is
     //    first copied into a cached typeless texture of its family that has one.
-    //  - saved and restored around the blit: the compute shader (with its class
-    //    instances), CS SRV slot 0 and CS UAV slot 0 (re-bound with an initial
-    //    count of -1, which keeps its hidden counter). The blit uses no
-    //    constant buffer and no sampler.
+    //  - saved and restored around the blits: the compute shader (with its class
+    //    instances), CS constant buffer slot 0 (with its D3D11.1 offset), CS SRV
+    //    slot 0 and CS UAV slot 0 (re-bound with an initial count of -1, which
+    //    keeps its hidden counter).
     //  - a depth source bound as the output-merger depth-stencil view cannot be
     //    read (D3D11 forces the SRV to NULL). Then the depth-stencil view is
     //    unbound for the blit and re-bound afterwards, with the same render
     //    targets and the output-merger UAVs kept.
     bool Copy(ID3D11DeviceContext* ctx, uint32_t slot, ID3D11Resource* depth, ID3D11Resource* mvec,
-              std::string* error);
+              std::string* error, const CaptureRegion& region = {});
 
     // The slot's D3D12 resources (COMMON state; nullptr while the slot is
     // empty). Owned by the slots; valid until the slot's next Recreate.
     ID3D12Resource* Depth12(uint32_t slot) const;
     ID3D12Resource* Mvec12(uint32_t slot) const;
+
+    // Copies the picture without the interface (hudless.h) into the slot, as
+    // R8G8B8A8_UNORM or B8G8R8A8_UNORM; the texture is created at the first
+    // copy and when the source's size or format changes. ctx as in Copy. The
+    // caller guarantees that the GPU no longer reads the slot, which holds
+    // for the slot this frame's Copy just wrote.
+    bool CopyHudless(ID3D11DeviceContext* ctx, uint32_t slot, ID3D11Texture2D* source, std::string* error);
+    ID3D12Resource* Hudless12(uint32_t slot) const;  // nullptr without one
+    ID3D11Texture2D* Hudless11(uint32_t slot) const;
     // The motion-vector texture's typed format (UNKNOWN while empty).
     DXGI_FORMAT MvecFormat(uint32_t slot) const;
 
     // Releases the source-view cache, and with it the references it holds
-    // to CSP's depth textures (review finding F4). The slots stay; the next
+    // to the game's textures (review finding F4). The slots stay; the next
     // Copy builds the view again. Same thread rules as Copy.
     void DropSourceViews();
 
@@ -118,11 +143,15 @@ private:
     struct Slot;
     struct SourceView;
     bool Valid(uint32_t slot) const;
-    SourceView* ViewFor(ID3D11Texture2D* depth, std::string* error);
+    SourceView* ViewFor(ID3D11Texture2D* source, DXGI_FORMAT srvFormat, DXGI_FORMAT family, std::string* error);
+    bool SetRegion(ID3D11DeviceContext* ctx, uint32_t width, uint32_t height, bool flip, std::string* error);
 
     Microsoft::WRL::ComPtr<ID3D11Device> device11_;
     Microsoft::WRL::ComPtr<ID3D12Device> device12_;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> blit_;
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> mvec_blit_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> region_;  // the shaders' constant buffer
+    uint32_t region_values_[4] = {};               // what region_ holds
     std::unique_ptr<Slot[]> slots_;
     std::vector<SourceView> views_;
     uint64_t copies_ = 0;

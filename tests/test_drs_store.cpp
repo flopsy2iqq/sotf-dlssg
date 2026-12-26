@@ -33,9 +33,9 @@ std::string Ascii(const std::wstring& w) {
 
 std::string Text(const ProfileValue& v) { return v.present ? std::to_string(v.value) : std::string("not set"); }
 
-// The full path that the bridge's own test finds the "Assetto Corsa"
+// The full path that the bridge's own test finds the "Sons Of The Forest"
 // profile with (test_driver_profile.cpp).
-const wchar_t kAcsExe[] = L"C:\\Games\\assettocorsa\\acs.exe";
+const wchar_t kGameExe[] = L"C:\\Games\\Sons Of The Forest\\SonsOfTheForest.exe";
 
 }  // namespace
 
@@ -45,13 +45,13 @@ TEST(DrsStore_ReadsTheProfileTheBridgeReads) {
     auto store = MakeNvapiStore();
     SmoothMotionProfile p;
     std::string error;
-    const DrsStatus st = store->Read(kAcsExe, L"", &p, &error);
+    const DrsStatus st = store->Read(kGameExe, L"", &p, &error);
     if (!SystemHasNvapi()) {
         std::printf("  no System32\\nvapi64.dll: %s\n", error.c_str());
         CHECK(st == DrsStatus::NoDriver && !error.empty());
         return;
     }
-    const DriverProfileReport bridge = ReadDriverProfile(kAcsExe);
+    const DriverProfileReport bridge = ReadDriverProfile(kGameExe);
     REQUIRE(bridge.nvapi_ok);
     std::printf("  profile '%s' (bridge: '%s'): apis %s, global apis %s, enable %s, global enable %s\n",
                 Ascii(p.name).c_str(), Ascii(bridge.app_profile).c_str(), Text(p.apis).c_str(),

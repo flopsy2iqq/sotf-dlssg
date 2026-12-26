@@ -526,33 +526,6 @@ TEST(Config_SpoofLoadAny) {
     CHECK(c.warnings[0].find("spoof_load_any") != std::string::npos);
 }
 
-// [debug] triple_diag=1 (1.3.0): the triple-screen diagnostics; 0 by
-// default, and only in [debug].
-TEST(Config_TripleDiagIsADebugSwitch) {
-    CHECK(!ParseConfig(IniFile::Parse("")).triple_diag);
-    CHECK(ParseConfig(IniFile::Parse("[debug]\ntriple_diag=1\n")).triple_diag);
-    CHECK(ParseConfig(IniFile::Parse("[bridge]\nenabled=1\n[debug]\ntriple_diag=1\n")).triple_diag);
-    CHECK(!ParseConfig(IniFile::Parse("[debug]\ntriple_diag=0\n")).triple_diag);
-    CHECK(!ParseConfig(IniFile::Parse("[bridge]\ntriple_diag=1\n")).triple_diag);
-    Config c = ParseConfig(IniFile::Parse("[debug]\ntriple_diag=on\n"));
-    CHECK(!c.triple_diag);
-    REQUIRE(c.warnings.size() == 1);
-    CHECK(c.warnings[0].find("triple_diag") != std::string::npos);
-}
-
-// [experimental] triple_fg=1 (1.3.0): frame generation on flat triple
-// screens; 0 by default, and only in [experimental].
-TEST(Config_TripleFgIsAnExperimentalSwitch) {
-    CHECK(!ParseConfig(IniFile::Parse("")).triple_fg);
-    CHECK(ParseConfig(IniFile::Parse("[experimental]\ntriple_fg=1\n")).triple_fg);
-    CHECK(!ParseConfig(IniFile::Parse("[experimental]\ntriple_fg=0\n")).triple_fg);
-    CHECK(!ParseConfig(IniFile::Parse("[debug]\ntriple_fg=1\n")).triple_fg);
-    Config c = ParseConfig(IniFile::Parse("[experimental]\ntriple_fg=yes\n"));
-    CHECK(!c.triple_fg);
-    REQUIRE(c.warnings.size() == 1);
-    CHECK(c.warnings[0].find("triple_fg") != std::string::npos);
-}
-
 // mfg_unlocker=0 keeps the bridge from loading the MFG-Unlocker that the
 // installer put into sotf-dlssg\mfg on an RTX 40; a missing key loads it.
 TEST(Config_MfgUnlockerIsOnUnlessSetToZero) {
@@ -747,4 +720,22 @@ TEST(Log_ThreadsDoNotInterleave) {
     size_t bad = 0;
     for (const auto& l : lines) bad += std::regex_match(l, re) ? 0 : 1;
     CHECK_EQ(bad, 0u);
+}
+
+// The keys the Sons Of The Forest version adds.
+TEST(Config_TheUnityKeysHaveDefaultsAndParse) {
+    Config c = ParseConfig(IniFile::Parse(""));
+    CHECK(c.pause_in_menus);
+    CHECK(c.hudless);
+    CHECK(c.flip_inputs);
+    CHECK(c.settings_row);
+    CHECK(!c.probe);
+    c = ParseConfig(IniFile::Parse("[bridge]\npause_in_menus=0\nhudless=0\nflip_inputs=0\nsettings_row=0\n"
+                                   "[debug]\nprobe=1\n"));
+    CHECK(!c.pause_in_menus);
+    CHECK(!c.hudless);
+    CHECK(!c.flip_inputs);
+    CHECK(!c.settings_row);
+    CHECK(c.probe);
+    CHECK(c.warnings.empty());
 }

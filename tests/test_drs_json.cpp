@@ -32,12 +32,12 @@ bool Refused(const std::string& text) {
 
 TEST(DrsJson_ParsesObjectsArraysAndScalars) {
     const JsonValue v = Parse(
-        "{\"profile\":\"Assetto Corsa\",\"before\":{\"present\":false,\"value\":null},\"written\":5,"
+        "{\"profile\":\"Sons of the Forest\",\"before\":{\"present\":false,\"value\":null},\"written\":5,"
         "\"list\":[1,true,\"x\"],\"ratio\":-1.5e2}");
     REQUIRE(v.type == JsonValue::Type::Object);
     REQUIRE(v.Find("profile") != nullptr);
     CHECK(v.Find("profile")->type == JsonValue::Type::String);
-    CHECK_EQ(v.Find("profile")->text, std::string("Assetto Corsa"));
+    CHECK_EQ(v.Find("profile")->text, std::string("Sons of the Forest"));
     const JsonValue* before = v.Find("before");
     REQUIRE(before != nullptr && before->type == JsonValue::Type::Object);
     REQUIRE(before->Find("present") != nullptr);
@@ -63,8 +63,8 @@ TEST(DrsJson_ParsesObjectsArraysAndScalars) {
 TEST(DrsJson_ReadsWhatWindowsPowerShellWrites) {
     const std::string text =
         "\xEF\xBB\xBF{\r\n"
-        "    \"profile\":  \"Assetto Corsa\",\r\n"
-        "    \"exe\":  \"D:\\\\\xD0\x98\xD0\xB3\xD1\x80\xD1\x8B\\\\Kunos\\u0027 AC\\\\acs.exe\",\r\n"
+        "    \"profile\":  \"Sons of the Forest\",\r\n"
+        "    \"exe\":  \"D:\\\\\xD0\x98\xD0\xB3\xD1\x80\xD1\x8B\\\\Kelvin\\u0027s\\\\SonsOfTheForest.exe\",\r\n"
         "    \"before\":  {\r\n"
         "                   \"present\":  true,\r\n"
         "                   \"value\":  7\r\n"
@@ -74,7 +74,7 @@ TEST(DrsJson_ReadsWhatWindowsPowerShellWrites) {
     const JsonValue v = Parse(text);
     REQUIRE(v.type == JsonValue::Type::Object);
     REQUIRE(v.Find("exe") != nullptr);
-    CHECK_EQ(v.Find("exe")->text, std::string("D:\\\xD0\x98\xD0\xB3\xD1\x80\xD1\x8B\\Kunos' AC\\acs.exe"));
+    CHECK_EQ(v.Find("exe")->text, std::string("D:\\\xD0\x98\xD0\xB3\xD1\x80\xD1\x8B\\Kelvin's\\SonsOfTheForest.exe"));
     REQUIRE(v.Find("before") != nullptr && v.Find("before")->Find("value") != nullptr);
     uint32_t value = 0;
     CHECK(JsonUint32(*v.Find("before")->Find("value"), &value));
@@ -120,7 +120,7 @@ TEST(DrsJson_Uint32TakesWholeNumbersInRange) {
 }
 
 TEST(DrsJson_QuoteEscapesWhatJsonRequires) {
-    CHECK_EQ(JsonQuote("Assetto Corsa"), std::string("\"Assetto Corsa\""));
+    CHECK_EQ(JsonQuote("Sons of the Forest"), std::string("\"Sons of the Forest\""));
     CHECK_EQ(JsonQuote("C:\\Games\\\"AC\""), std::string("\"C:\\\\Games\\\\\\\"AC\\\"\""));
     CHECK_EQ(JsonQuote("a\nb\tc\x01"), std::string("\"a\\nb\\tc\\u0001\""));
     CHECK_EQ(JsonQuote("\xD0\x98\xD0\xB3\xD1\x80\xD1\x8B"), std::string("\"\xD0\x98\xD0\xB3\xD1\x80\xD1\x8B\""));

@@ -138,9 +138,8 @@ void PrintProfile(Out& out, const SmoothMotionProfile& p) {
 // Review finding A-1: why off leaves another game's predefined profile
 // alone, and the one manual route.
 std::string ForeignProfileText(const std::wstring& name, uint32_t value) {
-    return "the driver gives acs.exe NVIDIA's predefined profile " + Quoted(name) +
-           ", which belongs to another game. NVIDIA's own " + Quoted(kNvidiaAcProfileName) +
-           " profile only matches an acs.exe in a folder named assettocorsa, as in every Steam install. To turn "
+    return "the driver gives SonsOfTheForest.exe NVIDIA's predefined profile " + Quoted(name) +
+           ", which belongs to another game (the game's own is " + Quoted(kNvidiaGameProfileName) + "). To turn "
            "Smooth Motion off by hand: in NVIDIA Profile Inspector, open the profile " + Quoted(name) +
            ", set \"Smooth Motion - Enabled APIs\" (" + Hex(kDrsSmoothMotionApis) + ") to " + std::to_string(value) +
            " (" + SmoothMotionApisText(value) + ") and click Apply changes; this applies to the other game of that "
@@ -193,7 +192,7 @@ int RunStatusOrOff(const DrsArgs& args, DriverSettingsStore& store, const DrsIo&
     const bool write = r.plan.action == SmoothMotionAction::Write;
     if (!write) {
         r.result = off ? "unchanged" : "read";
-        r.message = "Smooth Motion is kept away from Assetto Corsa already (DX11 is not among its APIs): nothing to change";
+        r.message = "Smooth Motion is kept away from Sons Of The Forest already (DX11 is not among its APIs): nothing to change";
         return Finish(args, io, out, r);
     }
     const std::string newValue = std::to_string(r.plan.value) + " (" + SmoothMotionApisText(r.plan.value) + ")";
@@ -201,14 +200,14 @@ int RunStatusOrOff(const DrsArgs& args, DriverSettingsStore& store, const DrsIo&
         r.result = "foreign-profile";
         r.exitCode = kDrsExitForeignProfile;
         r.message = (off ? std::string("not changed: ")
-                         : std::string("Smooth Motion may take over Assetto Corsa (DX11 is among its APIs), and "
+                         : std::string("Smooth Motion may take over Sons Of The Forest (DX11 is among its APIs), and "
                                        "smooth-motion off would not change it: ")) +
                     ForeignProfileText(r.profile.name, r.plan.value);
         return Finish(args, io, out, r);
     }
     if (!off) {
         r.result = "read";
-        r.message = "Smooth Motion may take over Assetto Corsa (DX11 is among its APIs): smooth-motion off would write " +
+        r.message = "Smooth Motion may take over Sons Of The Forest (DX11 is among its APIs): smooth-motion off would write " +
                     newValue + " into " + where;
         return Finish(args, io, out, r);
     }
@@ -420,7 +419,7 @@ bool ParseDrsArgs(const std::vector<std::wstring>& args, const std::wstring& def
     }
     if (out->command == DrsCommand::Restore) {
         if (haveExe) {
-            *error = "smooth-motion restore takes acs.exe from the record; it has no --exe";
+            *error = "smooth-motion restore takes SonsOfTheForest.exe from the record; it has no --exe";
             return false;
         }
         if (!haveJson) {
@@ -435,7 +434,7 @@ bool ParseDrsArgs(const std::vector<std::wstring>& args, const std::wstring& def
     }
     if (!haveExe) out->exe = defaultExe;
     if (out->exe.empty()) {
-        *error = "acs.exe is not one folder above sotf-dlssg-drs.exe; pass --exe <path of acs.exe>";
+        *error = "SonsOfTheForest.exe is not one folder above sotf-dlssg-drs.exe; pass --exe <path of SonsOfTheForest.exe>";
         return false;
     }
     return true;
@@ -443,18 +442,18 @@ bool ParseDrsArgs(const std::vector<std::wstring>& args, const std::wstring& def
 
 std::string DrsUsageText() {
     return "usage:\r\n"
-           "  sotf-dlssg-drs.exe smooth-motion status  [--exe <acs.exe>] [--json <file>] [--log <file>]\r\n"
-           "  sotf-dlssg-drs.exe smooth-motion off     [--exe <acs.exe>] --json <file> [--log <file>]\r\n"
+           "  sotf-dlssg-drs.exe smooth-motion status  [--exe <SonsOfTheForest.exe>] [--json <file>] [--log <file>]\r\n"
+           "  sotf-dlssg-drs.exe smooth-motion off     [--exe <SonsOfTheForest.exe>] --json <file> [--log <file>]\r\n"
            "  sotf-dlssg-drs.exe smooth-motion restore --json <record> [--log <file>]\r\n"
-           "NVIDIA Smooth Motion in the driver profile that holds acs.exe (\"Assetto Corsa\"): status reads it;\r\n"
+           "NVIDIA Smooth Motion in the driver profile that holds SonsOfTheForest.exe (\"Sons Of The Forest\"): status reads it;\r\n"
            "off removes DX11 from \"Smooth Motion - Enabled APIs\" (0xB0CC0875) in that profile, never in the\r\n"
            "global one, and writes the record of the change into --json; restore puts the recorded state back\r\n"
            "while the profile still holds the value written. off and restore need administrator rights.\r\n"
-           "--exe defaults to the acs.exe one folder above this program; --log also writes the text to a file.\r\n"
+           "--exe defaults to the SonsOfTheForest.exe one folder above this program; --log also writes the text to a file.\r\n"
            "exit codes: 0 done or nothing to change, 1 bad command line, 2 the driver settings could not be\r\n"
-           "read, 3 no driver profile holds acs.exe, 4 administrator rights needed, 5 the change failed or\r\n"
+           "read, 3 no driver profile holds SonsOfTheForest.exe, 4 administrator rights needed, 5 the change failed or\r\n"
            "reads back differently, 6 restore: changed since, left as it is, 7 --json could not be written\r\n"
-           "or read as a record, 8 another game's predefined driver profile holds acs.exe: not changed";
+           "or read as a record, 8 another game's predefined driver profile holds SonsOfTheForest.exe: not changed";
 }
 
 int RunDrs(const DrsArgs& args, DriverSettingsStore& store, const DrsIo& io) {

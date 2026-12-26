@@ -52,16 +52,12 @@ std::string SmoothMotionApisText(uint32_t mask) {
 
 bool IsForeignPredefinedProfile(const std::wstring& name, bool predefined) {
     if (!predefined) return false;
-    const std::wstring ours = kNvidiaAcProfileName;
-    if (name.size() != ours.size()) return true;
-    for (size_t i = 0; i < name.size(); ++i) {
-        wchar_t a = name[i];
-        wchar_t b = ours[i];
-        if (a >= L'a' && a <= L'z') a = static_cast<wchar_t>(a - L'a' + L'A');
-        if (b >= L'a' && b <= L'z') b = static_cast<wchar_t>(b - L'a' + L'A');
-        if (a != b) return true;
-    }
-    return false;
+    const auto upper = [](std::wstring s) {
+        for (wchar_t& c : s)
+            if (c >= L'a' && c <= L'z') c = static_cast<wchar_t>(c - L'a' + L'A');
+        return s;
+    };
+    return upper(name).find(upper(kNvidiaGameProfileName)) == std::wstring::npos;
 }
 
 }  // namespace sfg

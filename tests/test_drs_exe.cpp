@@ -1,5 +1,5 @@
 // The built sotf-dlssg-drs.exe as the installer runs it: its exit codes, its
-// console text, --json and --log, and its default acs.exe. READ ONLY: no
+// console text, --json and --log, and its default SonsOfTheForest.exe. READ ONLY: no
 // test here writes the driver settings (only status runs against the
 // driver; restore and the bad command lines stop before NVAPI is touched).
 #include <windows.h>
@@ -106,7 +106,7 @@ TEST(DrsExe_StatusWritesItsResultAndItsLog) {
     TempDir dir(L"drs_exe");
     const std::wstring json = dir.Str() + L"\\st\xE4tus.json";
     const std::wstring log = dir.Str() + L"\\l\xE4og.txt";
-    const Ran r = RunExe(kExe, L"smooth-motion status --exe \"C:\\Games\\assettocorsa\\acs.exe\" --json \"" + json +
+    const Ran r = RunExe(kExe, L"smooth-motion status --exe \"C:\\Games\\Sons Of The Forest\\SonsOfTheForest.exe\" --json \"" + json +
                                    L"\" --log \"" + log + L"\"");
     if (!SystemHasNvapi()) {
         CHECK_EQ(r.code, kDrsExitNoDriver);
@@ -116,7 +116,7 @@ TEST(DrsExe_StatusWritesItsResultAndItsLog) {
     CHECK(r.code == kDrsExitOk || r.code == kDrsExitNoProfile);
     const std::string text = ReadAll(json);
     CHECK_EQ(Member(text, "command"), std::string("status"));
-    CHECK_EQ(Member(text, "exe"), std::string("C:\\Games\\assettocorsa\\acs.exe"));
+    CHECK_EQ(Member(text, "exe"), std::string("C:\\Games\\Sons Of The Forest\\SonsOfTheForest.exe"));
     CHECK_EQ(Member(text, "result"), std::string(r.code == kDrsExitOk ? "read" : "no-profile"));
     CHECK_EQ(ReadAll(log), r.out);
 }
@@ -131,7 +131,7 @@ TEST(DrsExe_WritesItsJsonWhileAReaderHoldsTheFile) {
                                     nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     REQUIRE(held != INVALID_HANDLE_VALUE);
     const Ran r =
-        RunExe(kExe, L"smooth-motion status --exe \"C:\\Games\\assettocorsa\\acs.exe\" --json \"" + json + L"\"");
+        RunExe(kExe, L"smooth-motion status --exe \"C:\\Games\\Sons Of The Forest\\SonsOfTheForest.exe\" --json \"" + json + L"\"");
     CloseHandle(held);
     CHECK(r.code != kDrsExitFile);
     CHECK(r.out.find("could not be written") == std::string::npos);
@@ -156,7 +156,7 @@ TEST(DrsExe_OnlyTheHelperHoldsTheNvapiWriteIds) {
 }
 
 // Installed as <game>\sotf-dlssg\sotf-dlssg-drs.exe, the helper takes
-// <game>\acs.exe without --exe; without an acs.exe there, status needs it.
+// <game>\SonsOfTheForest.exe without --exe; without an SonsOfTheForest.exe there, status needs it.
 TEST(DrsExe_TheDefaultAcsExeIsTheOneAboveItsFolder) {
     TempDir dir(L"drs_exe");
     const std::filesystem::path game = dir.Path() / L"game";
@@ -168,9 +168,9 @@ TEST(DrsExe_TheDefaultAcsExeIsTheOneAboveItsFolder) {
     Ran r = RunExe(copy.wstring(), L"smooth-motion status");
     CHECK_EQ(r.code, kDrsExitUsage);
     CHECK(r.out.find("--exe") != std::string::npos);
-    dir.Write(L"game\\acs.exe", "");
+    dir.Write(L"game\\SonsOfTheForest.exe", "");
     const std::wstring json = dir.Str() + L"\\s.json";
     r = RunExe(copy.wstring(), L"smooth-motion status --json \"" + json + L"\"");
     CHECK(r.code != kDrsExitUsage);
-    CHECK_EQ(Member(ReadAll(json), "exe"), (game / L"acs.exe").string());
+    CHECK_EQ(Member(ReadAll(json), "exe"), (game / L"SonsOfTheForest.exe").string());
 }

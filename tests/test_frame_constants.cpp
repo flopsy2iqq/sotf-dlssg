@@ -1,4 +1,4 @@
-// FrameConstants: sl::Constants from the CSP camera snapshots (spec 6.7).
+// FrameConstants: sl::Constants from the camera records.
 // Expected values are computed here independently of frame_constants.cpp:
 // closed forms where they exist, otherwise straight dot products in double.
 #include <sl_consts.h>
@@ -8,7 +8,7 @@
 #include <limits>
 #include <string>
 
-#include "camera_layout.h"
+#include "camera_record.h"
 #include "frame_constants.h"
 #include "test_framework.h"
 
@@ -118,41 +118,35 @@ M4 PerspectiveInverse(double fovYRad, double aspect, double n, double f) {
     return r;
 }
 
-// A CSP-like snapshot: side = cross(fwd, up), which is the screen's right in
-// AC's right-handed world. fwd and up are stored as given.
-CameraLayout MakeCamera(V3 pos, V3 fwd, V3 up, float fovDeg = 60, float n = 0.1f, float f = 1000,
+// A Unity camera: side = cross(up, fwd), which is the screen's right in
+// Unity's left-handed world. fwd and up are stored as given.
+CameraRecord MakeCamera(V3 pos, V3 fwd, V3 up, float fovDeg = 60, float n = 0.1f, float f = 1000,
                         float w = 1920, float h = 1080) {
-    CameraLayout c{};
-    c.magic = kCameraMagic;
-    c.version = kCameraVersion;
-    c.seq = 2;
-    c.frame = 100;
+    CameraRecord c{};
     ToArray(pos, c.pos);
     ToArray(fwd, c.fwd);
     ToArray(up, c.up);
-    ToArray(Normalize(Cross(fwd, up)), c.side);
+    ToArray(Normalize(Cross(up, fwd)), c.side);
     c.fovVDeg = fovDeg;
     c.clipNear = n;
     c.clipFar = f;
     c.renderW = w;
     c.renderH = h;
-    c.dt = 1.0f / 60;
-    c.simTimeMs = 12345.0;
     return c;
 }
 
-// Looking along +z with y up; side = (-1,0,0) is the screen's right.
-CameraLayout AxisCamera(V3 pos, float fovDeg, float n, float f, float w, float h) {
+// Looking along +z with y up; side = (1,0,0) is the screen's right.
+CameraRecord AxisCamera(V3 pos, float fovDeg, float n, float f, float w, float h) {
     return MakeCamera(pos, {0, 0, 1}, {0, 1, 0}, fovDeg, n, f, w, h);
 }
 
 // Turned by angle (radians) towards the screen's right from AxisCamera:
-// fwd = cos * (0,0,1) + sin * (-1,0,0).
-CameraLayout YawedCamera(V3 pos, double angle, float fovDeg, float n, float f, float w, float h) {
-    return MakeCamera(pos, {-std::sin(angle), 0, std::cos(angle)}, {0, 1, 0}, fovDeg, n, f, w, h);
+// fwd = cos * (0,0,1) + sin * (1,0,0).
+CameraRecord YawedCamera(V3 pos, double angle, float fovDeg, float n, float f, float w, float h) {
+    return MakeCamera(pos, {std::sin(angle), 0, std::cos(angle)}, {0, 1, 0}, fovDeg, n, f, w, h);
 }
 
-CaptureParams CspCapture() {
+CaptureParams HdrpCapture() {
     CaptureParams p;
     p.jitterX = 0.25f;
     p.jitterY = -0.125f;
@@ -160,28 +154,28 @@ CaptureParams CspCapture() {
     p.mvScaleY = -1080;
     p.renderW = 1920;
     p.renderH = 1080;
-    p.createFlags = dlss_create_flags::kMVLowRes;  // what CSP passes
+    p.createFlags = dlss_create_flags::kMVLowRes;
     p.ngxReset = false;
     return p;
 }
 
-ConstantsInput Input(const CameraLayout* cur, const CameraLayout* prev) {
+ConstantsInput Input(const CameraRecord* cur, const CameraRecord* prev) {
     ConstantsInput in;
     in.cur = cur;
     in.prev = prev;
-    in.capture = CspCapture();
+    in.capture = HdrpCapture();
     in.prevFrameHadInputs = true;
     return in;
 }
 
 // Clip-space position of a world point, computed with dot products: view x
-// along the screen's right (cross(fwd, up) in AC's world), y along up
+// along the screen's right (cross(up, fwd) in Unity's world), y along up
 // (orthogonalized), z along fwd.
-V4 WorldToClip(const CameraLayout& c, V3 p) {
+V4 WorldToClip(const CameraRecord& c, V3 p) {
     const V3 f = Normalize(FromArray(c.fwd));
     const V3 upIn = FromArray(c.up);
     const V3 u = Normalize(Sub(upIn, Scale(f, Dot(upIn, f))));
-    const V3 r = Cross(f, u);
+    const V3 r = Cross(u, f);
     const V3 d = Sub(p, FromArray(c.pos));
     const V4 view = {Dot(d, r), Dot(d, u), Dot(d, f), 1};
     return Mul(view, Perspective(c.fovVDeg * kPi / 180, static_cast<double>(c.renderW) / c.renderH, c.clipNear,
@@ -224,7 +218,7 @@ bool Refuses(const ConstantsInput& in, const char* keyword) {
 
 TEST(FC_AxisCameraGivesTheExpectedMatrices) {
     // fov 90, aspect 2, near 1, far 101: xs = 0.5, ys = 1, f/(f-n) = 1.01.
-    const CameraLayout cam = AxisCamera({0, 0, 0}, 90, 1, 101, 200, 100);
+    const CameraRecord cam = AxisCamera({0, 0, 0}, 90, 1, 101, 200, 100);
     ConstantsInput in = Input(&cam, &cam);
     sl::Constants c;
     REQUIRE(Build(in, &c));
@@ -252,7 +246,7 @@ TEST(FC_AxisCameraGivesTheExpectedMatrices) {
     CHECK(VecNear(FromSl(c.cameraPos), {0, 0, 0}, 0));
     CHECK(VecNear(FromSl(c.cameraFwd), {0, 0, 1}, 1e-7));
     CHECK(VecNear(FromSl(c.cameraUp), {0, 1, 0}, 1e-7));
-    CHECK(VecNear(FromSl(c.cameraRight), {-1, 0, 0}, 1e-7));  // side as given
+    CHECK(VecNear(FromSl(c.cameraRight), {1, 0, 0}, 1e-7));  // side as given
     CHECK_EQ(c.cameraNear, 1.0f);
     CHECK_EQ(c.cameraFar, 101.0f);
     CHECK(std::fabs(c.cameraFOV - kPi / 2) < 1e-7);
@@ -260,7 +254,7 @@ TEST(FC_AxisCameraGivesTheExpectedMatrices) {
 }
 
 TEST(FC_ClipToCameraViewIsTheInverseOfCameraViewToClip) {
-    const CameraLayout cam = AxisCamera({10, 2, -30}, 47.5f, 0.05f, 25000, 2560, 1440);
+    const CameraRecord cam = AxisCamera({10, 2, -30}, 47.5f, 0.05f, 25000, 2560, 1440);
     ConstantsInput in = Input(&cam, &cam);
     sl::Constants c;
     REQUIRE(Build(in, &c));
@@ -269,7 +263,7 @@ TEST(FC_ClipToCameraViewIsTheInverseOfCameraViewToClip) {
 }
 
 TEST(FC_EveryRequiredFieldIsSetAndEveryBooleanIsExplicit) {
-    const CameraLayout cam = AxisCamera({1, 2, 3}, 60, 0.1f, 1000, 1920, 1080);
+    const CameraRecord cam = AxisCamera({1, 2, 3}, 60, 0.1f, 1000, 1920, 1080);
     ConstantsInput in = Input(&cam, &cam);
     sl::Constants c;
     REQUIRE(Build(in, &c));
@@ -304,7 +298,7 @@ TEST(FC_EveryRequiredFieldIsSetAndEveryBooleanIsExplicit) {
 }
 
 TEST(FC_FovIsVerticalAndInRadians) {
-    const CameraLayout cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
+    const CameraRecord cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
     ConstantsInput in = Input(&cam, &cam);
     sl::Constants c;
     REQUIRE(Build(in, &c));
@@ -318,9 +312,9 @@ TEST(FC_FovIsVerticalAndInRadians) {
 TEST(FC_ClipToPrevClipRoundTrips) {
     // Rotation about a skewed axis, translation far from the origin, and a
     // change of FOV, aspect and clip planes between the frames.
-    const CameraLayout prev = MakeCamera({4000, 35, -2500}, {0.3, -0.1, 0.9}, {0.05, 1, 0.1}, 55, 0.2f, 8000, 1707,
+    const CameraRecord prev = MakeCamera({4000, 35, -2500}, {0.3, -0.1, 0.9}, {0.05, 1, 0.1}, 55, 0.2f, 8000, 1707,
                                          960);
-    const CameraLayout cur = MakeCamera({4000.75, 35.1, -2499.5}, {0.25, -0.05, 0.95}, {-0.05, 1, 0.02}, 58, 0.15f,
+    const CameraRecord cur = MakeCamera({4000.75, 35.1, -2499.5}, {0.25, -0.05, 0.95}, {-0.05, 1, 0.02}, 58, 0.15f,
                                         9000, 1600, 900);
     ConstantsInput in = Input(&cur, &prev);
     sl::Constants c;
@@ -334,8 +328,8 @@ TEST(FC_SidewaysTranslationGivesTheClosedForm) {
     // from the origin. In view space v_prev = v_cur + (d,0,0), so
     // clipToPrevClip = I except [2][0] = -d*xs*(f-n)/(n*f) and [3][0] = d*xs/n.
     const double d = 2, n = 1, f = 101, xs = 0.5;
-    const CameraLayout prev = AxisCamera({4000, 30, -2500}, 90, 1, 101, 200, 100);
-    const CameraLayout cur = AxisCamera({4000 - d, 30, -2500}, 90, 1, 101, 200, 100);
+    const CameraRecord prev = AxisCamera({4000, 30, -2500}, 90, 1, 101, 200, 100);
+    const CameraRecord cur = AxisCamera({4000 + d, 30, -2500}, 90, 1, 101, 200, 100);
     ConstantsInput in = Input(&cur, &prev);
     sl::Constants c;
     REQUIRE(Build(in, &c));
@@ -350,8 +344,8 @@ TEST(FC_ForwardTranslationGivesTheClosedForm) {
     // clipToPrevClip = I except [2][2] = 1-d/n, [3][2] = d*f/(n*(f-n)),
     // [2][3] = -d*(f-n)/(n*f), [3][3] = 1+d/n.
     const double d = 0.5, n = 1, f = 101;
-    const CameraLayout prev = AxisCamera({4000, 30, -2500}, 90, 1, 101, 200, 100);
-    const CameraLayout cur = AxisCamera({4000, 30, -2500 + d}, 90, 1, 101, 200, 100);
+    const CameraRecord prev = AxisCamera({4000, 30, -2500}, 90, 1, 101, 200, 100);
+    const CameraRecord cur = AxisCamera({4000, 30, -2500 + d}, 90, 1, 101, 200, 100);
     ConstantsInput in = Input(&cur, &prev);
     sl::Constants c;
     REQUIRE(Build(in, &c));
@@ -368,8 +362,8 @@ TEST(FC_YawGivesTheExpectedClipToPrevClip) {
     // v_prev = v_cur * Ry with rows (c,0,-s), (0,1,0), (s,0,c), so
     // clipToPrevClip = Pinv * Ry * P.
     const double t = 10 * kPi / 180, cs = std::cos(t), sn = std::sin(t);
-    const CameraLayout prev = AxisCamera({12, 1.5, -40}, 90, 1, 101, 200, 100);
-    const CameraLayout cur = YawedCamera({12, 1.5, -40}, t, 90, 1, 101, 200, 100);
+    const CameraRecord prev = AxisCamera({12, 1.5, -40}, 90, 1, 101, 200, 100);
+    const CameraRecord cur = YawedCamera({12, 1.5, -40}, t, 90, 1, 101, 200, 100);
     ConstantsInput in = Input(&cur, &prev);
     sl::Constants c;
     REQUIRE(Build(in, &c));
@@ -391,9 +385,9 @@ TEST(FC_YawGivesTheExpectedClipToPrevClip) {
 }
 
 TEST(FC_ProjectedPointsMapThroughClipToPrevClip) {
-    const CameraLayout prev = MakeCamera({-3200, 120, 4100}, {0.7, -0.2, -0.6}, {0.1, 1, 0.05}, 50, 0.1f, 5000, 1707,
+    const CameraRecord prev = MakeCamera({-3200, 120, 4100}, {0.7, -0.2, -0.6}, {0.1, 1, 0.05}, 50, 0.1f, 5000, 1707,
                                          960);
-    const CameraLayout cur = MakeCamera({-3199.25, 120.05, 4099.5}, {0.72, -0.18, -0.58}, {0.12, 1, 0.03}, 52, 0.1f,
+    const CameraRecord cur = MakeCamera({-3199.25, 120.05, 4099.5}, {0.72, -0.18, -0.58}, {0.12, 1, 0.03}, 52, 0.1f,
                                         5000, 1707, 960);
     ConstantsInput in = Input(&cur, &prev);
     sl::Constants c;
@@ -418,8 +412,8 @@ TEST(FC_ProjectedPointsMapThroughClipToPrevClip) {
 }
 
 TEST(FC_OrthonormalizesASkewedBasisKeepingFwd) {
-    CameraLayout cam = AxisCamera({5, 6, 7}, 60, 0.1f, 1000, 1920, 1080);
-    const V3 fwdIn = {0.02, -0.01, 2.0}, upIn = {0.1, 1.2, 0.05}, sideIn = {-0.9, 0.05, -0.03};
+    CameraRecord cam = AxisCamera({5, 6, 7}, 60, 0.1f, 1000, 1920, 1080);
+    const V3 fwdIn = {0.02, -0.01, 2.0}, upIn = {0.1, 1.2, 0.05}, sideIn = {0.9, 0.05, -0.03};
     ToArray(fwdIn, cam.fwd);
     ToArray(upIn, cam.up);
     ToArray(sideIn, cam.side);
@@ -438,14 +432,14 @@ TEST(FC_OrthonormalizesASkewedBasisKeepingFwd) {
     // The signs of the inputs survive: right is where side points.
     CHECK(Dot(r, FromArray(cam.side)) > 0.99 * std::sqrt(Dot(FromArray(cam.side), FromArray(cam.side))));
     CHECK(Dot(u, FromArray(cam.up)) > 0);
-    // AC's world is right-handed: right = fwd x up, determinant -1.
-    CHECK(std::fabs(Det(r, u, f) + 1) < 1e-6);
-    CHECK(VecNear(r, Cross(f, u), 1e-6));
+    // Unity's world is left-handed: right = up x fwd, determinant +1.
+    CHECK(std::fabs(Det(r, u, f) - 1) < 1e-6);
+    CHECK(VecNear(r, Cross(u, f), 1e-6));
 }
 
 TEST(FC_ResetRules) {
-    const CameraLayout prev = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
-    CameraLayout cur = AxisCamera({0, 0, 0.5}, 60, 0.1f, 1000, 1920, 1080);
+    const CameraRecord prev = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
+    CameraRecord cur = AxisCamera({0, 0, 0.5}, 60, 0.1f, 1000, 1920, 1080);
     sl::Constants c;
 
     ConstantsInput in = Input(&cur, &prev);
@@ -462,7 +456,7 @@ TEST(FC_ResetRules) {
     CHECK_EQ(c.reset, sl::Boolean::eTrue);
 
     // Only the current frame's jump counts.
-    CameraLayout jumpedPrev = prev;
+    CameraRecord jumpedPrev = prev;
     jumpedPrev.flags = kCamJumped;
     in = Input(&cur, &jumpedPrev);
     REQUIRE(Build(in, &c));
@@ -474,14 +468,14 @@ TEST(FC_ResetRules) {
     CHECK_EQ(c.reset, sl::Boolean::eTrue);
 
     // Other flags do not reset (the presenter handles paused and menus).
-    cur.flags = kCamPaused | kCamReplay | kCamMainMenu;
+    cur.flags = kCamPaused | kCamCursorVisible;
     in = Input(&cur, &prev);
     REQUIRE(Build(in, &c));
     CHECK_EQ(c.reset, sl::Boolean::eFalse);
 }
 
 TEST(FC_NoPreviousCameraResetsAndUsesTheCurrentOne) {
-    const CameraLayout cur = AxisCamera({100, 5, 100}, 60, 0.1f, 1000, 1920, 1080);
+    const CameraRecord cur = AxisCamera({100, 5, 100}, 60, 0.1f, 1000, 1920, 1080);
     ConstantsInput in = Input(&cur, nullptr);
     sl::Constants c;
     REQUIRE(Build(in, &c));
@@ -491,8 +485,8 @@ TEST(FC_NoPreviousCameraResetsAndUsesTheCurrentOne) {
 }
 
 TEST(FC_MotionVectorScaleAndJitter) {
-    // CSP: MV.Scale = -(render size) gives {-1,-1}.
-    const CameraLayout cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1707, 960);
+    // HDRP: MV.Scale = -(render size) gives {-1,-1}.
+    const CameraRecord cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1707, 960);
     ConstantsInput in = Input(&cam, &cam);
     in.capture.mvScaleX = -1707;
     in.capture.mvScaleY = -960;
@@ -515,7 +509,7 @@ TEST(FC_MotionVectorScaleAndJitter) {
 }
 
 TEST(FC_DepthAndJitterFlagsComeFromTheCreateFlags) {
-    const CameraLayout cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
+    const CameraRecord cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
     ConstantsInput in = Input(&cam, &cam);
     sl::Constants c;
     in.capture.createFlags = dlss_create_flags::kMVLowRes;
@@ -543,21 +537,21 @@ static_assert(dlss_create_flags::kDepthInverted == 8u);
 
 TEST(FC_FlipHandednessMirrorsTheView) {
     const double t = 10 * kPi / 180;
-    const CameraLayout prev = AxisCamera({12, 1.5, -40}, 90, 1, 101, 200, 100);
-    const CameraLayout yawed = YawedCamera({12, 1.5, -40}, t, 90, 1, 101, 200, 100);
+    const CameraRecord prev = AxisCamera({12, 1.5, -40}, 90, 1, 101, 200, 100);
+    const CameraRecord yawed = YawedCamera({12, 1.5, -40}, t, 90, 1, 101, 200, 100);
     ConstantsInput in = Input(&yawed, &prev);
     in.options.flipHandedness = true;
     sl::Constants c;
     REQUIRE(Build(in, &c));
     // cameraRight is -side, and the yaw now reads as a turn to the left.
     CHECK(VecNear(FromSl(c.cameraRight), Scale(FromArray(yawed.side), -1), 1e-6));
-    CHECK(std::fabs(Det(FromSl(c.cameraRight), FromSl(c.cameraUp), FromSl(c.cameraFwd)) - 1) < 1e-6);
+    CHECK(std::fabs(Det(FromSl(c.cameraRight), FromSl(c.cameraUp), FromSl(c.cameraFwd)) + 1) < 1e-6);
     const M4 p = Perspective(kPi / 2, 2, 1, 101);
     const V4 before = Mul(Mul(V4{0, 0, 10, 1}, p), FromSl(c.clipToPrevClip));
     CHECK(std::fabs(before.x / before.w + 0.5 * std::tan(t)) < 1e-6);
 
     // Motion along the view axis is the same either way.
-    const CameraLayout ahead = AxisCamera({12, 1.5, -39.5}, 90, 1, 101, 200, 100);
+    const CameraRecord ahead = AxisCamera({12, 1.5, -39.5}, 90, 1, 101, 200, 100);
     ConstantsInput straight = Input(&ahead, &prev);
     sl::Constants plain, flipped;
     REQUIRE(Build(straight, &plain));
@@ -569,8 +563,8 @@ TEST(FC_FlipHandednessMirrorsTheView) {
 
 TEST(FC_NegateSideFlipsOnlyCameraRight) {
     const double t = 7 * kPi / 180;
-    const CameraLayout prev = MakeCamera({300, 4, 900}, {0.2, 0, 1}, {0, 1, 0}, 60, 0.1f, 2000, 1920, 1080);
-    const CameraLayout cur = YawedCamera({300.5, 4, 900.2}, t, 62, 0.1f, 2000, 1920, 1080);
+    const CameraRecord prev = MakeCamera({300, 4, 900}, {0.2, 0, 1}, {0, 1, 0}, 60, 0.1f, 2000, 1920, 1080);
+    const CameraRecord cur = YawedCamera({300.5, 4, 900.2}, t, 62, 0.1f, 2000, 1920, 1080);
     ConstantsInput in = Input(&cur, &prev);
     sl::Constants plain, negated;
     REQUIRE(Build(in, &plain));
@@ -580,7 +574,7 @@ TEST(FC_NegateSideFlipsOnlyCameraRight) {
     CHECK(VecNear(FromSl(negated.cameraUp), FromSl(plain.cameraUp), 0));
     CHECK(VecNear(FromSl(negated.cameraFwd), FromSl(plain.cameraFwd), 0));
     CHECK(VecNear(FromSl(negated.cameraPos), FromSl(plain.cameraPos), 0));
-    CHECK(std::fabs(Det(FromSl(negated.cameraRight), FromSl(negated.cameraUp), FromSl(negated.cameraFwd)) - 1) <
+    CHECK(std::fabs(Det(FromSl(negated.cameraRight), FromSl(negated.cameraUp), FromSl(negated.cameraFwd)) + 1) <
           1e-6);
     CHECK(MatNear(FromSl(negated.cameraViewToClip), FromSl(plain.cameraViewToClip), 0, "cameraViewToClip"));
     CHECK(MatNear(FromSl(negated.clipToCameraView), FromSl(plain.clipToCameraView), 0, "clipToCameraView"));
@@ -589,7 +583,7 @@ TEST(FC_NegateSideFlipsOnlyCameraRight) {
 }
 
 TEST(FC_RefusesNullInput) {
-    const CameraLayout cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
+    const CameraRecord cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
     CHECK(Refuses(Input(nullptr, &cam), "cur"));
     ConstantsInput in = Input(&cam, &cam);
     std::string why;
@@ -600,8 +594,8 @@ TEST(FC_RefusesNullInput) {
 }
 
 TEST(FC_RefusesAZeroRenderSize) {
-    CameraLayout cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
-    CameraLayout bad = cam;
+    CameraRecord cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
+    CameraRecord bad = cam;
     bad.renderW = 0;
     CHECK(Refuses(Input(&bad, &cam), "render size"));
     bad = cam;
@@ -616,10 +610,10 @@ TEST(FC_RefusesAZeroRenderSize) {
 }
 
 TEST(FC_RefusesBadClipPlanes) {
-    const CameraLayout cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
+    const CameraRecord cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
     for (const auto& [n, f] : {std::pair{1.0f, 1.0f}, std::pair{10.0f, 5.0f}, std::pair{0.0f, 100.0f},
                                std::pair{-0.1f, 100.0f}}) {
-        CameraLayout bad = cam;
+        CameraRecord bad = cam;
         bad.clipNear = n;
         bad.clipFar = f;
         const bool refused = Refuses(Input(&bad, &cam), "clipNear");
@@ -629,35 +623,35 @@ TEST(FC_RefusesBadClipPlanes) {
 }
 
 TEST(FC_RefusesFovOutsideTheOpenRange) {
-    const CameraLayout cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
+    const CameraRecord cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
     for (float fov : {0.0f, 180.0f, -30.0f, 200.0f}) {
-        CameraLayout bad = cam;
+        CameraRecord bad = cam;
         bad.fovVDeg = fov;
         CHECK(Refuses(Input(&bad, &cam), "fovVDeg"));
     }
-    CameraLayout ok = cam;
+    CameraRecord ok = cam;
     ok.fovVDeg = 179.0f;
     sl::Constants c;
     CHECK(Build(Input(&ok, &cam), &c));
 }
 
 TEST(FC_RefusesNonFiniteValues) {
-    const CameraLayout cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
+    const CameraRecord cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
     const auto withCur = [&](auto&& edit) {
-        CameraLayout bad = cam;
+        CameraRecord bad = cam;
         edit(bad);
         return Refuses(Input(&bad, &cam), "finite");
     };
-    CHECK(withCur([](CameraLayout& c) { c.pos[0] = kNaN; }));
-    CHECK(withCur([](CameraLayout& c) { c.pos[2] = kInf; }));
-    CHECK(withCur([](CameraLayout& c) { c.fwd[2] = kNaN; }));
-    CHECK(withCur([](CameraLayout& c) { c.up[1] = kInf; }));
-    CHECK(withCur([](CameraLayout& c) { c.side[0] = kNaN; }));
-    CHECK(withCur([](CameraLayout& c) { c.fovVDeg = kNaN; }));
-    CHECK(withCur([](CameraLayout& c) { c.clipNear = kNaN; }));
-    CHECK(withCur([](CameraLayout& c) { c.clipFar = kInf; }));
-    CHECK(withCur([](CameraLayout& c) { c.renderW = kNaN; }));
-    CHECK(withCur([](CameraLayout& c) { c.renderH = kInf; }));
+    CHECK(withCur([](CameraRecord& c) { c.pos[0] = kNaN; }));
+    CHECK(withCur([](CameraRecord& c) { c.pos[2] = kInf; }));
+    CHECK(withCur([](CameraRecord& c) { c.fwd[2] = kNaN; }));
+    CHECK(withCur([](CameraRecord& c) { c.up[1] = kInf; }));
+    CHECK(withCur([](CameraRecord& c) { c.side[0] = kNaN; }));
+    CHECK(withCur([](CameraRecord& c) { c.fovVDeg = kNaN; }));
+    CHECK(withCur([](CameraRecord& c) { c.clipNear = kNaN; }));
+    CHECK(withCur([](CameraRecord& c) { c.clipFar = kInf; }));
+    CHECK(withCur([](CameraRecord& c) { c.renderW = kNaN; }));
+    CHECK(withCur([](CameraRecord& c) { c.renderH = kInf; }));
 
     ConstantsInput in = Input(&cam, &cam);
     in.capture.jitterX = kNaN;
@@ -670,13 +664,13 @@ TEST(FC_RefusesNonFiniteValues) {
     CHECK(Refuses(in, "MV scale"));
 
     // A given prev is checked too.
-    CameraLayout badPrev = cam;
+    CameraRecord badPrev = cam;
     badPrev.pos[1] = kNaN;
     CHECK(Refuses(Input(&cam, &badPrev), "prev"));
 }
 
 TEST(FC_RefusesAZeroMotionVectorScale) {
-    const CameraLayout cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
+    const CameraRecord cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
     ConstantsInput in = Input(&cam, &cam);
     in.capture.mvScaleX = 0;
     CHECK(Refuses(in, "MV scale"));
@@ -686,9 +680,9 @@ TEST(FC_RefusesAZeroMotionVectorScale) {
 }
 
 TEST(FC_RefusesADegenerateBasis) {
-    const CameraLayout cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
+    const CameraRecord cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
     const auto withCur = [&](V3 fwd, V3 up, V3 side) {
-        CameraLayout bad = cam;
+        CameraRecord bad = cam;
         ToArray(fwd, bad.fwd);
         ToArray(up, bad.up);
         ToArray(side, bad.side);
@@ -702,7 +696,7 @@ TEST(FC_RefusesADegenerateBasis) {
     CHECK(withCur({0, 0, 1}, {0, 1, 0}, {0, 0.7, 0.7}));     // side in the fwd/up plane
     CHECK(withCur({0, 0, 1}, {0, 1, 0}, {1e-9, 1, 0}));      // side along up
 
-    CameraLayout badPrev = cam;
+    CameraRecord badPrev = cam;
     ToArray({0, 1, 0}, badPrev.up);
     ToArray({0, 1, 0}, badPrev.fwd);
     CHECK(Refuses(Input(&cam, &badPrev), "prev"));
@@ -711,23 +705,23 @@ TEST(FC_RefusesADegenerateBasis) {
 // Finite inputs whose results overflow a float, or land exactly on
 // sl::INVALID_FLOAT (FLT_MAX), which Streamline reads as "not provided".
 TEST(FC_RefusesInputWhoseResultIsNotAValidFloat) {
-    const CameraLayout cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
+    const CameraRecord cam = AxisCamera({0, 0, 0}, 60, 0.1f, 1000, 1920, 1080);
     const auto withCur = [&](auto&& edit) {
-        CameraLayout bad = cam;
+        CameraRecord bad = cam;
         edit(bad);
         return Refuses(Input(&bad, &cam), "result");
     };
-    CHECK(withCur([](CameraLayout& c) { c.clipNear = 1e-39f; }));  // 1/near overflows
-    CHECK(withCur([](CameraLayout& c) { c.fovVDeg = 1e-38f; }));   // 1/tan(fov/2) overflows
-    CHECK(withCur([](CameraLayout& c) {                             // aspect 1e-60
+    CHECK(withCur([](CameraRecord& c) { c.clipNear = 1e-39f; }));  // 1/near overflows
+    CHECK(withCur([](CameraRecord& c) { c.fovVDeg = 1e-38f; }));   // 1/tan(fov/2) overflows
+    CHECK(withCur([](CameraRecord& c) {                             // aspect 1e-60
         c.renderW = 1e-30f;
         c.renderH = 1e30f;
     }));
-    CHECK(withCur([](CameraLayout& c) { c.clipFar = std::numeric_limits<float>::max(); }));  // cameraFar
-    CHECK(withCur([](CameraLayout& c) { c.pos[0] = std::numeric_limits<float>::max(); }));   // cameraPos
+    CHECK(withCur([](CameraRecord& c) { c.clipFar = std::numeric_limits<float>::max(); }));  // cameraFar
+    CHECK(withCur([](CameraRecord& c) { c.pos[0] = std::numeric_limits<float>::max(); }));   // cameraPos
 
     // 6e38 between the two positions overflows viewToViewPrev.
-    CameraLayout farCur = cam, farPrev = cam;
+    CameraRecord farCur = cam, farPrev = cam;
     farCur.pos[0] = 3e38f;
     farPrev.pos[0] = -3e38f;
     CHECK(Refuses(Input(&farCur, &farPrev), "result"));
@@ -742,14 +736,14 @@ TEST(FC_RefusesInputWhoseResultIsNotAValidFloat) {
 }
 
 TEST(FC_FormatConstantsForLog) {
-    const CameraLayout cam = AxisCamera({1.5, 2, -3}, 90, 1, 101, 200, 100);
+    const CameraRecord cam = AxisCamera({1.5, 2, -3}, 90, 1, 101, 200, 100);
     ConstantsInput in = Input(&cam, &cam);
     in.prevFrameHadInputs = false;
     sl::Constants c;
     REQUIRE(Build(in, &c));
     const std::string s = FormatConstantsForLog(c);
-    for (const char* part : {"pos=(1.5, 2, -3)", "right=(-1, 0, 0)", "up=(0, 1, 0)", "fwd=(0, 0, 1)",
-                             "det=-1.000", "near=1", "far=101", "fovY=90.000deg", "aspect=2.0000",
+    for (const char* part : {"pos=(1.5, 2, -3)", "right=(1, 0, 0)", "up=(0, 1, 0)", "fwd=(0, 0, 1)",
+                             "det=1.000", "near=1", "far=101", "fovY=90.000deg", "aspect=2.0000",
                              "jitter=(0.25, -0.125)", "mvecScale=(-1, -1)", "depthInverted=0", "mvJittered=0",
                              "reset=1", "viewToClip=[", "clipToView=[", "clipToPrevClip=[", "prevClipToClip=["}) {
         if (s.find(part) == std::string::npos) {
@@ -758,4 +752,28 @@ TEST(FC_FormatConstantsForLog) {
         }
     }
     CHECK(s.find('\n') == std::string::npos);
+}
+
+// HDRP renders with reversed Z and says so in the create flags: depth 1 at
+// the near plane, 0 at the far one, and the same matrices otherwise.
+TEST(FC_ReversedDepthSwapsThePlanes) {
+    const CameraRecord cam = AxisCamera({0, 0, 0}, 90, 1, 101, 200, 100);
+    ConstantsInput in = Input(&cam, &cam);
+    in.capture.createFlags = dlss_create_flags::kMVLowRes | dlss_create_flags::kDepthInverted;
+    sl::Constants c;
+    REQUIRE(Build(in, &c));
+    CHECK_EQ(c.depthInverted, sl::Boolean::eTrue);
+    const M4 proj = FromSl(c.cameraViewToClip);
+    const V4 nearPoint = Mul(V4{0, 0, 1, 1}, proj);
+    const V4 farPoint = Mul(V4{0, 0, 101, 1}, proj);
+    CHECK(std::fabs(nearPoint.z / nearPoint.w - 1) < 1e-6);
+    CHECK(std::fabs(farPoint.z / farPoint.w) < 1e-6);
+    // The inverse is the inverse.
+    const V4 clip = Mul(V4{3, -2, 40, 1}, proj);
+    const V4 back = Mul(clip, FromSl(c.clipToCameraView));
+    CHECK(std::fabs(back.x / back.w - 3) < 1e-4);
+    CHECK(std::fabs(back.y / back.w + 2) < 1e-4);
+    CHECK(std::fabs(back.z / back.w - 40) < 1e-3);
+    CHECK_EQ(c.cameraNear, 1.0f);
+    CHECK_EQ(c.cameraFar, 101.0f);
 }

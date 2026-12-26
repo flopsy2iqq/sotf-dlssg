@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(sotf_dlssg VERSION 1.3.0 LANGUAGES CXX)
+project(sotf_dlssg VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -79,6 +79,7 @@ function(sfg_compile_cs name source var)
 endfunction()
 set(SFG_SHADER_HEADERS)
 sfg_compile_cs(depth_blit_cs shaders/depth_blit.hlsl kDepthBlitCs)
+sfg_compile_cs(mvec_blit_cs shaders/mvec_blit.hlsl kMvecBlitCs)
 
 # Everything except the DLL entry points lives in a static library so that the
 # tests can link it directly. It must not import d3d11/d3d12/dxgi: those are
@@ -113,18 +114,22 @@ add_library(sfg_core STATIC
     src/driver_profile.cpp
     src/nvapi_drs.cpp
     src/smooth_motion.cpp
-    src/camera_channel.cpp
-    src/camera_layout.h
+    src/camera_ring.cpp
+    src/camera_math.cpp
+    src/il2cpp_api.cpp
+    src/unity_camera.cpp
+    src/unity_host.cpp
+    src/hudless.cpp
+    src/pause_rules.cpp
+    src/game_menu.cpp
+    src/fg_shared.cpp
+    src/probe.cpp
     src/frame_constants.cpp
     src/capture_slots.cpp
     src/fg_policy.cpp
     src/capture_coordinator.cpp
-    src/panel_status.cpp
-    src/panel_status.h
-    src/panel_control.cpp
     src/diag_util.cpp
     src/nvpresent.cpp
-    src/triple_diag.cpp
     ${SFG_SHADER_HEADERS}
 )
 target_include_directories(sfg_core PUBLIC src)
@@ -142,7 +147,7 @@ add_library(sotf-dlssg SHARED
 target_link_libraries(sotf-dlssg PRIVATE sfg_core)
 
 # The installer's driver-profile helper sotf-dlssg-drs.exe (NVIDIA Smooth Motion
-# off for acs.exe, and back at uninstall): the only code of this project that
+# off for SonsOfTheForest.exe, and back at uninstall): the only code of this project that
 # writes NVIDIA driver settings. The bridge DLL never links it; it shares
 # only the pure rules of smooth_motion.cpp, which are in sfg_core.
 add_library(sfg_drs STATIC
@@ -175,8 +180,7 @@ add_executable(sfg_tests
     tests/test_inline_hook.cpp
     tests/test_ngx_hook.cpp
     tests/test_ngx_set_sink.cpp
-    tests/test_testapp_fakes.cpp
-    tests/test_testapp_logs.cpp
+    tests/test_fake_ngx.cpp
     tests/test_factory_hook.cpp
     tests/test_hidden_chain.cpp
     tests/test_fence_pair.cpp
@@ -190,8 +194,7 @@ add_executable(sfg_tests
     tests/test_streamline_prefs.cpp
     tests/test_streamline_runtime.cpp
     tests/test_driver_profile.cpp
-    tests/test_camera_channel.cpp
-    tests/test_panel.cpp
+    tests/test_fg_shared.cpp
     tests/test_frame_constants.cpp
     tests/test_capture_slots.cpp
     tests/test_fg_policy.cpp
@@ -205,7 +208,7 @@ add_executable(sfg_tests
     tests/test_drs_tool.cpp
     tests/test_drs_store.cpp
     tests/test_drs_exe.cpp
-    tests/test_triple_diag.cpp
+    tests/test_unity.cpp
     tests/test_version.rc
     tests/gpu_test_devices.cpp
 )
@@ -213,7 +216,7 @@ add_executable(sfg_tests
 target_link_libraries(sfg_tests PRIVATE sfg_core sfg_drs d3d11 d3d12 dxgi version)
 # The DLL-level test loads the built bridge DLL.
 target_compile_definitions(sfg_tests PRIVATE SFG_DLL_PATH="$<TARGET_FILE:sotf-dlssg>")
-# The camera tests read the CSP Lua app (apps/lua/SotfDlssg) from the source tree.
+# tests/gpu_cases.txt, which the installer's tests read too.
 target_compile_definitions(sfg_tests PRIVATE SFG_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 # The test app's CSP stand-ins (tools/testapp/fake_csp.h) are tested here too.
 target_include_directories(sfg_tests PRIVATE tests tools/testapp)
@@ -250,6 +253,14 @@ set_target_properties(fake_nvpresent PROPERTIES OUTPUT_NAME NvPresent64
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/fake_np")
 target_compile_definitions(sfg_tests PRIVATE FAKE_NVPRESENT_PATH=L"$<TARGET_FILE:fake_nvpresent>")
 add_dependencies(sfg_tests fake_nvpresent)
+
+# A stand-in for the game's GameAssembly.dll (never the real one), under its
+# name in a subfolder: the il2cpp exports the bridge uses, over a made-up world.
+add_library(fake_gameassembly SHARED tests/fake_gameassembly/fake_gameassembly.cpp)
+set_target_properties(fake_gameassembly PROPERTIES OUTPUT_NAME GameAssembly
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/fake_ga")
+target_compile_definitions(sfg_tests PRIVATE FAKE_GAMEASSEMBLY_PATH=L"$<TARGET_FILE:fake_gameassembly>")
+add_dependencies(sfg_tests fake_gameassembly)
 
 # A fake NGX module for the NgxHook tests: it exports the three D3D11 entry
 # points with NVIDIA's signatures and records what its "original" was called
@@ -321,4 +332,4 @@ add_test(NAME clean_shader_cache COMMAND powershell -NoProfile -ExecutionPolicy 
 set_tests_properties(clean_shader_cache PROPERTIES FIXTURES_CLEANUP d3d_shader_cache)
 set_tests_properties(unit PROPERTIES FIXTURES_REQUIRED d3d_shader_cache)
 
-add_subdirectory(tools/testapp)
+#add_subdirectory(tools/testapp)

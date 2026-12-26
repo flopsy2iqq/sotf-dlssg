@@ -3,7 +3,7 @@
 // Side effects on the rest of the test run: the factory hook patches the DXGI
 // factory class vtable of this process for good, and the DLL test leaves
 // sotf-dlssg.dll loaded (its hooks sit in that vtable too). Both pass any
-// swap chain that is not on an "acsW" window straight through. The in-process
+// swap chain that is not on an "UnityWndClass" window straight through. The in-process
 // bootstrap runs once with SOTFDLSSG_DOCS_DIR pointing at an empty directory, so
 // it never reads the real Documents folder, and it writes its log under
 // <test exe dir>\sotf-dlssg\logs.
@@ -21,12 +21,11 @@
 #include "bootstrap.h"
 #include "compat.h"
 #include "factory_hook.h"
+#include "fg_shared.h"
 #include "gpu_info.h"
 #include "gpu_test_devices.h"
 #include "internal_call.h"
 #include "log.h"
-#include "panel_control.h"
-#include "panel_status.h"
 #include "system_dxgi.h"
 #include "temp_dir.h"
 #include "test_framework.h"
@@ -175,7 +174,7 @@ bool EnsureHookInstalled() {
     return FactoryHookInstalled();
 }
 
-// The adapter of a D3D11 device, the way CSP's device is asked.
+// The adapter of a D3D11 device, the way the game's device is asked.
 bool AdapterDescOf(ID3D11Device* device, DXGI_ADAPTER_DESC* out) {
     ComPtr<IDXGIDevice> dxgiDevice;
     ComPtr<IDXGIAdapter> adapter;
@@ -183,15 +182,16 @@ bool AdapterDescOf(ID3D11Device* device, DXGI_ADAPTER_DESC* out) {
            SUCCEEDED(dxgiDevice->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(out));
 }
 
-// One swap chain on a new "acsW" window through the hooked factory, with the
+// One swap chain on a new "UnityWndClass" window through the hooked factory, with the
 // log open at Debug; returns the log. The chain is released before it returns.
 std::string MainWindowChainLog(IDXGIFactory2* factory, const sfg_test::GpuTestDevices& dev, const wchar_t* tag) {
     sfg_test::TempDir dir(tag);
     const std::wstring logPath = dir.Str() + L"\\hook.log";
     if (!LogOpen(logPath, LogLevel::Debug)) return {};
     {
-        TestWindow window(L"acsW", 400, 300);
-        const DXGI_SWAP_CHAIN_DESC1 desc = SmallDesc(0, 0);
+        TestWindow window(L"UnityWndClass", 400, 300);
+        DXGI_SWAP_CHAIN_DESC1 desc = SmallDesc(0, 0);
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;  // refused, so the chain passes through
         ComPtr<IDXGISwapChain1> chain;
         const HRESULT hr = factory->CreateSwapChainForHwnd(dev.device11.Get(), window.Get(), &desc, nullptr, nullptr,
                                                            chain.GetAddressOf());
@@ -236,7 +236,7 @@ TEST(FactoryHook_ShouldProxyTruthTable) {
     CHECK(!ShouldProxy(ProxyDecisionInputs()));  // defaults never proxy
 }
 
-// The Optimus laptop: CSP's device on the Intel iGPU (acs.exe not set to
+// The Optimus laptop: the game's device on the Intel iGPU (the exe not set to
 // High performance) passes through with the adapter named.
 TEST(FactoryHook_RenderAdapterMustBeNvidia) {
     RenderAdapter a;
@@ -250,21 +250,19 @@ TEST(FactoryHook_RenderAdapterMustBeNvidia) {
     a.device_id = 0x9A68;
     a.description = "Intel(R) UHD Graphics";
     CHECK_EQ(RenderAdapterRefusal(a),
-             "CSP renders on Intel(R) UHD Graphics (vendor 0x8086), not an NVIDIA GPU: set acs.exe to High "
-             "performance in Windows Settings > System > Display > Graphics, and check SELECT_ADAPTER in CSP's "
-             "dxgi_tweaks.ini");
+             "the game renders on Intel(R) UHD Graphics (vendor 0x8086), not an NVIDIA GPU: set SonsOfTheForest.exe to High "
+             "performance in Windows Settings > System > Display > Graphics");
 
     a.vendor_id = 0x1414;
     a.description = "Microsoft Basic Render Driver";
     CHECK_EQ(RenderAdapterRefusal(a),
-             "CSP renders on Microsoft Basic Render Driver (vendor 0x1414), not an NVIDIA GPU: set acs.exe to High "
-             "performance in Windows Settings > System > Display > Graphics, and check SELECT_ADAPTER in CSP's "
-             "dxgi_tweaks.ini");
+             "the game renders on Microsoft Basic Render Driver (vendor 0x1414), not an NVIDIA GPU: set SonsOfTheForest.exe to High "
+             "performance in Windows Settings > System > Display > Graphics");
 
     RenderAdapter unknown;
     unknown.error = "IDXGIDevice::GetAdapter/GetDesc failed: 0x887A0005";
     CHECK_EQ(RenderAdapterRefusal(unknown),
-             "the adapter of CSP's device is unknown (IDXGIDevice::GetAdapter/GetDesc failed: 0x887A0005)");
+             "the adapter of the game's device is unknown (IDXGIDevice::GetAdapter/GetDesc failed: 0x887A0005)");
 }
 
 // Reasons in order: a disabled or impossible bridge first, then the adapter,
@@ -286,32 +284,25 @@ TEST(FactoryHook_PassThroughReasonOrder) {
     in.bootstrap_possible = false;
     CHECK_EQ(PassThroughReason(in, "boot", "adapter", "compat"), "boot");
     in.is_main_window = false;
-    CHECK_EQ(PassThroughReason(in, "boot", "adapter", "compat"), "not the main game window (class acsW)");
-}
-
-TEST(FactoryHook_MainGameWindowClassName) {
-    CHECK(IsMainGameWindowClassName(L"acsW", 4));
-    // Case-sensitive, although class registration is not.
-    CHECK(!IsMainGameWindowClassName(L"ACSW", 4));
-    CHECK(!IsMainGameWindowClassName(L"acsw", 4));
-    // A longer name starting with acsW, or a shorter one, must not match.
-    CHECK(!IsMainGameWindowClassName(L"acsWindow", 9));
-    CHECK(!IsMainGameWindowClassName(L"acsW", 3));
-    CHECK(!IsMainGameWindowClassName(L"acs", 3));
-    CHECK(!IsMainGameWindowClassName(L"", 0));
-    CHECK(!IsMainGameWindowClassName(nullptr, 4));
+    CHECK_EQ(PassThroughReason(in, "boot", "adapter", "compat"), "not the main game window (class UnityWndClass)");
 }
 
 // The case and truncation rules are tested on strings above: the class name a
-// window reports is the spelling of the session-wide atom, so an "ACSW" window
-// reads back as "acsW" whenever another process (the game, a running testapp)
-// has registered "acsW".
+// window reports is the spelling of the session-wide atom, so a window
+// registered in another case reads back as "UnityWndClass" whenever another
+// process (the game, a running testapp) has registered that.
 TEST(FactoryHook_IsMainGameWindow) {
+    CHECK(IsMainGameWindowClassName(L"UnityWndClass", 13));
+    CHECK(!IsMainGameWindowClassName(L"unitywndclass", 13));  // case-sensitive
+    // A longer or shorter name must not match.
+    CHECK(!IsMainGameWindowClassName(L"UnityWndClassX", 14));
+    CHECK(!IsMainGameWindowClassName(L"UnityWndClass", 12));
+    CHECK(!IsMainGameWindowClassName(nullptr, 13));
     CHECK(!IsMainGameWindow(nullptr));
     {
-        TestWindow acs(L"acsW");
-        REQUIRE(acs.Get() != nullptr);
-        CHECK(IsMainGameWindow(acs.Get()));
+        TestWindow unity(L"UnityWndClass");
+        REQUIRE(unity.Get() != nullptr);
+        CHECK(IsMainGameWindow(unity.Get()));
     }
     {
         TestWindow other(L"acdbFactoryHookOther");
@@ -320,7 +311,7 @@ TEST(FactoryHook_IsMainGameWindow) {
     }
     HWND destroyed = nullptr;
     {
-        TestWindow gone(L"acsW");
+        TestWindow gone(L"UnityWndClass");
         destroyed = gone.Get();
     }
     CHECK(!IsMainGameWindow(destroyed));
@@ -360,32 +351,30 @@ TEST(FactoryHook_DecideHagsFallsBackToTheRegistryOnlyWithoutAnAnswer) {
 TEST(FactoryHook_ChainCompatTakesHagsFromTheDecision) {
     const char* const kHags = "hardware-accelerated GPU scheduling is off";
     CompatInputs in;
-    in.fsr_active = 1;
-    in.fsr_old_implementation = 3;
     in.hags_on = false;  // the bootstrap's registry value: must not decide
     HagsDecision on;
     on.on = true;
     on.source = "D3DKMT for LUID 00000000:000140D9";
-    CompatResult r = EvaluateChainCompat(in, on, 1920, 1080);
+    CompatResult r = EvaluateChainCompat(in, on);
     CHECK(r.ok);
     CHECK(r.reason.empty());
 
-    // Rule 10 keeps its text and names the source that decided.
+    // Rule 5 keeps its text and names the source that decided.
     in.hags_on = true;
     HagsDecision off;
     off.on = false;
     off.source = "D3DKMT for LUID 00000000:000140D9";
-    r = EvaluateChainCompat(in, off, 1920, 1080);
+    r = EvaluateChainCompat(in, off);
     CHECK(!r.ok);
     CHECK_EQ(r.reason, std::string(kHags) + " (D3DKMT for LUID 00000000:000140D9)");
     off.source = "registry fallback (D3DKMT for LUID 00000000:000140D9: failed)";
-    r = EvaluateChainCompat(in, off, 1920, 1080);
+    r = EvaluateChainCompat(in, off);
     CHECK_EQ(r.reason, std::string(kHags) + " (registry fallback (D3DKMT for LUID 00000000:000140D9: failed))");
 
     // Earlier rules still come first, with their own text.
-    in.fsr_active = 0;
-    r = EvaluateChainCompat(in, off, 1920, 1080);
-    CHECK_EQ(r.reason, "CSP upscaler is not DLSS (need [FSR] ACTIVE=1, OLD_IMPLEMENTATION=3)");
+    in.chain_refusal = "a chain reason";
+    r = EvaluateChainCompat(in, off);
+    CHECK_EQ(r.reason, std::string("a chain reason"));
 }
 
 // Through the hook: the main window's chain is decided with HAGS from the
@@ -419,7 +408,7 @@ TEST(FactoryHook_MainWindowTakesHagsFromTheDevicesAdapter) {
     if (log.find(" INFO render adapter: ") == std::string::npos) std::printf("  log:\n%s\n", log.c_str());
 }
 
-// The render adapter is the adapter of the device CSP passes, never adapter
+// The render adapter is the adapter of the device the game passes, never adapter
 // 0: a device on WARP (adapter 1 on a machine with a GPU) is reported as WARP.
 TEST(FactoryHook_RenderAdapterIsTheDevicesOwn) {
     REQUIRE(EnsureHookInstalled());
@@ -514,7 +503,6 @@ TEST(Bootstrap_StateAndBanner) {
     CHECK(&BootstrapRunOnce() == &s);  // runs once
     CHECK(s.game_dir == ExeDir());
     CHECK(s.data_dir == ExeDir() + L"\\sotf-dlssg");
-    CHECK(s.docs_ac_dir == g_bootstrap_docs);
     if (s.config.enabled) {
         // M2: possible needs Streamline from <data_dir>\sl, which the test
         // exe dir does not have.
@@ -530,9 +518,7 @@ TEST(Bootstrap_StateAndBanner) {
         CHECK(!s.possible);
         CHECK(s.reason == "disabled in sotf-dlssg.ini");
     }
-    // The redirected Documents folder is empty and the test dir has no CSP config.
-    CHECK(!s.compat.fsr_active.has_value());
-    CHECK(!s.compat.video_width.has_value());
+    CHECK(s.config_path == s.data_dir + L"\\sotf-dlssg.ini");
 
     const std::string log = sfg_test::ReadAll(s.data_dir + L"\\logs\\bridge.log");
     CHECK(log.find(BannerLine() + "\n") != std::string::npos);
@@ -540,7 +526,6 @@ TEST(Bootstrap_StateAndBanner) {
     CHECK(log.find("Windows ") != std::string::npos);
     CHECK(log.find("adapter 0: ") != std::string::npos);
     CHECK(log.find("LUID ") != std::string::npos);
-    CHECK(log.find("compat: graphics_adjustments.ini [FSR] ACTIVE=unset") != std::string::npos);
     // The registry value is only the fallback for the per-adapter state.
     CHECK(log.find("compat: HAGS registry fallback (HwSchMode) ") != std::string::npos);
     CHECK(log.find("bridge: ") != std::string::npos);
@@ -669,15 +654,16 @@ TEST(FactoryHook_MainWindowDecisionIsLoggedAndPassesThroughOnRefusal) {
     ComPtr<IDXGIFactory2> factory = FactoryOf(dev.device11.Get());
     REQUIRE(factory);
 
-    // The bootstrap saw no CSP config, so compatibility refuses (rule 4) and the
-    // hook must hand back the real chain.
+    // A format Unity's SDR chain never has: compatibility refuses, and the hook
+    // must hand back the real chain.
     sfg_test::TempDir dir(L"factory_hook_log");
     const std::wstring logPath = dir.Str() + L"\\hook.log";
     REQUIRE(LogOpen(logPath, LogLevel::Debug));
     {
-        TestWindow window(L"acsW", 400, 300);
+        TestWindow window(L"UnityWndClass", 400, 300);
         REQUIRE(window.Get() != nullptr);
-        const DXGI_SWAP_CHAIN_DESC1 desc = SmallDesc(0, 0);  // 0 = client size
+        DXGI_SWAP_CHAIN_DESC1 desc = SmallDesc(0, 0);  // 0 = client size
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         ComPtr<IDXGISwapChain1> chain;
         const HRESULT hr = factory->CreateSwapChainForHwnd(dev.device11.Get(), window.Get(), &desc, nullptr, nullptr,
                                                            chain.GetAddressOf());
@@ -692,7 +678,7 @@ TEST(FactoryHook_MainWindowDecisionIsLoggedAndPassesThroughOnRefusal) {
     }
     // Under InternalCallScope the hook neither decides nor logs.
     {
-        TestWindow window(L"acsW", 400, 300);
+        TestWindow window(L"UnityWndClass", 400, 300);
         REQUIRE(window.Get() != nullptr);
         const DXGI_SWAP_CHAIN_DESC1 desc = SmallDesc(32, 32);
         ComPtr<IDXGISwapChain1> chain;
@@ -715,7 +701,7 @@ TEST(FactoryHook_MainWindowDecisionIsLoggedAndPassesThroughOnRefusal) {
     CHECK(log.find("(main window)") != std::string::npos);
     // Without <exe dir>\sotf-dlssg\sl the bootstrap refuses first (M2), with its reason.
     const BootstrapState& bs = EnsureBootstrap();
-    const std::string refusal = bs.possible ? std::string("CSP upscaler is not DLSS") : bs.reason;
+    const std::string refusal = bs.possible ? std::string("unsupported swap chain format 87") : bs.reason;
     CHECK(log.find("pass-through: " + refusal) != std::string::npos);
     CHECK(log.find("proxy swap chain created") == std::string::npos);
     if (lines != 1) std::printf("  log:\n%s\n", log.c_str());
@@ -723,7 +709,7 @@ TEST(FactoryHook_MainWindowDecisionIsLoggedAndPassesThroughOnRefusal) {
     // caller, this executable, the window's real class and the device, then
     // what the original returned; the internal call is not described.
     const std::regex caller(
-        R"( INFO diag: CreateSwapChainForHwnd #([0-9]+) \(main window\) from [^\n]*\\sfg_tests\.exe\+0x[0-9A-F]+: window [0-9A-F]+ class "acsW")");
+        R"( INFO diag: CreateSwapChainForHwnd #([0-9]+) \(main window\) from [^\n]*\\sfg_tests\.exe\+0x[0-9A-F]+: window [0-9A-F]+ class "UnityWndClass")");
     std::smatch m;
     const bool described = std::regex_search(log, m, caller);
     CHECK(described);
@@ -743,54 +729,27 @@ TEST(FactoryHook_MainWindowDecisionIsLoggedAndPassesThroughOnRefusal) {
     CHECK_EQ(described_calls, static_cast<size_t>(1));
 }
 
-// ---------------------------------------------------------------- the panel (spec 6.9)
-
-// The bootstrap creates the panel's two sections and publishes what it
-// knows. In this process the section is Local\SotfDlssg.Status.v1 itself: a
-// game running at the same time owns it, and then this process never
-// writes it.
-TEST(Bootstrap_CreatesThePanelSectionsAndPublishesItsPart) {
-    const BootstrapState& bs = EnsureBootstrap();
-    CHECK(bs.config_path == bs.data_dir + L"\\sotf-dlssg.ini");
-    PanelStatusChannel& panel = PanelStatusChannel::Get();
-    StatusLayout s{};
-    REQUIRE(panel.Read(&s) == PanelStatusChannel::ReadResult::Ok);
-    if (!panel.Owned()) {
-        std::printf("  the status section belongs to process %u (a running game); not checked\n", panel.ForeignOwner());
-        CHECK(panel.ForeignOwner() != 0);
-        CHECK_EQ(s.ownerPid, panel.ForeignOwner());
-        return;
-    }
-    CHECK(PanelControlChannel::Get().Ready());
-    CHECK_EQ(s.ownerPid, static_cast<uint32_t>(GetCurrentProcessId()));
-    // The test exe is not dxgi.dll: proxy (ReShade) mode.
-    CHECK_EQ(s.mode, static_cast<uint32_t>(kPanelModeReShade));
-    CHECK(TextOf(s.bridgeVersion) == SFG_VERSION);
-    CHECK(TextOf(s.hotkey) == HotkeyText(bs.config.hotkey));
-    CHECK_EQ(s.startWithFg, bs.config.start_with_fg ? 1u : 0u);
-    CHECK_EQ(s.spoofLoaded, bs.spoof_panel);
-    CHECK_EQ(s.rtx40, bs.predicted_rtx40 ? 1u : 0u);
-    CHECK_EQ(s.mfgUnlockerLoaded, bs.mfg_loaded ? 1u : 0u);
-    // 1 for a driver profile warning, 2 for a note only; the first warning, else the first note.
-    CHECK_EQ(s.driverWarning, DriverNotesPanelCode(bs.driver_notes));
-    CHECK(TextOf(s.warning) == DriverNotesPanelText(bs.driver_notes).substr(0, kPanelReasonChars - 1));
-    // Before any main-window chain: waiting, or passing everything through
-    // when the bootstrap already refused (no Streamline next to the test exe).
-    // A later test's pass-through may have been published since.
-    if (bs.possible) {
-        CHECK(s.bridgeState == kPanelNotLoaded || s.bridgeState == kPanelPassThrough);
-    } else {
-        CHECK_EQ(s.bridgeState, static_cast<uint32_t>(kPanelPassThrough));
-        CHECK(TextOf(s.stateReason).find(bs.reason) != std::string::npos);
-    }
-    const std::string log = sfg_test::ReadAll(bs.data_dir + L"\\logs\\bridge.log");
-    CHECK(log.find(" INFO panel: status section Local\\SotfDlssg.Status.v1 and control section "
-                   "Local\\SotfDlssg.Control.v1 ready\n") != std::string::npos);
-}
-
 // MFG-Unlocker (issue 2): next to the test exe there is no
 // sotf-dlssg\mfg\version.dll, so the bootstrap says it is not installed, loads
 // nothing, and logs the ini switch.
+// What the settings row shows until a swap chain is decided on, and why the
+// game's window passes through.
+TEST(FactoryHook_PublishesAPassThroughForTheSettingsRow) {
+    REQUIRE(EnsureHookInstalled());
+    sfg_test::GpuTestDevices dev;
+    if (!sfg_test::CreateGpuTestDevices(&dev)) return;
+    ComPtr<IDXGIFactory2> factory = FactoryOf(dev.device11.Get());
+    REQUIRE(factory);
+    const BootstrapState& bs = EnsureBootstrap();
+    MainWindowChainLog(factory.Get(), dev, L"hook_shared");
+    const FgStatus s = FgShared::Get().Status();
+    CHECK(s.availability == FgAvailability::PassThrough);
+    CHECK(!s.fgOn);
+    const std::string refusal = bs.possible ? std::string("unsupported swap chain format 87") : bs.reason;
+    if (s.stateReason.find(refusal) != 0) std::printf("  %s\n", s.stateReason.c_str());
+    CHECK(s.stateReason.find(refusal) == 0 || s.stateReason.find("the game renders on") == 0);
+}
+
 TEST(Bootstrap_LogsThatMfgUnlockerIsNotInstalled) {
     const BootstrapState& bs = EnsureBootstrap();
     REQUIRE(GetFileAttributesW((bs.data_dir + L"\\mfg\\version.dll").c_str()) == INVALID_FILE_ATTRIBUTES);
@@ -804,43 +763,6 @@ TEST(Bootstrap_LogsThatMfgUnlockerIsNotInstalled) {
     const size_t profile = log.find(" driver profile: ");
     CHECK(spoof != std::string::npos && mfg != std::string::npos && profile != std::string::npos);
     CHECK(spoof < mfg && mfg < profile);
-}
-
-// A main-window chain that passes through is published with its reason.
-TEST(FactoryHook_PublishesAPassThroughToThePanel) {
-    REQUIRE(EnsureHookInstalled());
-    sfg_test::GpuTestDevices dev;
-    if (!sfg_test::CreateGpuTestDevices(&dev)) {
-        std::printf("  SKIP: no GPU device\n");
-        return;
-    }
-    PanelStatusChannel& panel = PanelStatusChannel::Get();
-    if (!panel.Owned()) {
-        std::printf("  SKIP: the status section belongs to process %u\n", panel.ForeignOwner());
-        return;
-    }
-    ComPtr<IDXGIFactory2> factory = NewSystemFactory();
-    REQUIRE(factory);
-    const std::string log = MainWindowChainLog(factory.Get(), dev, L"hook_panel");
-    const BootstrapState& bs = EnsureBootstrap();
-    const std::string refusal = bs.possible ? std::string("CSP upscaler is not DLSS") : bs.reason;
-    CHECK(log.find("pass-through: " + refusal) != std::string::npos);
-    StatusLayout s{};
-    REQUIRE(panel.Read(&s) == PanelStatusChannel::ReadResult::Ok);
-    CHECK_EQ(s.bridgeState, static_cast<uint32_t>(kPanelPassThrough));
-    CHECK_EQ(s.fgOn, 0u);
-    CHECK(TextOf(s.stateReason).find(refusal) == 0);
-    DXGI_ADAPTER_DESC ad{};
-    REQUIRE(AdapterDescOf(dev.device11.Get(), &ad));
-    char name[128] = {};
-    WideCharToMultiByte(CP_UTF8, 0, ad.Description, -1, name, static_cast<int>(sizeof(name)) - 1, nullptr, nullptr);
-    CHECK(TextOf(s.gpuName) == std::string(name).substr(0, sizeof(s.gpuName) - 1));
-    CHECK_EQ(s.rtx30, PanelSpoofGpu(SpoofGpuOf(ad.VendorId, ad.DeviceId, name)));
-    CHECK_EQ(s.rtx30, IsAmpereSm86(ad.VendorId, ad.DeviceId) ? static_cast<uint32_t>(kPanelSpoofGpuAmpere)
-                      : SpoofGpuOf(ad.VendorId, ad.DeviceId, name) == SpoofGpu::TuringRtx
-                          ? static_cast<uint32_t>(kPanelSpoofGpuTuring)
-                          : static_cast<uint32_t>(kPanelSpoofGpuNone));
-    CHECK_EQ(s.rtx40, ArchFromIds(ad.VendorId, ad.DeviceId) == GpuArch::Ada ? 1u : 0u);
 }
 
 // ---------------------------------------------------------------- the DLL
@@ -944,9 +866,8 @@ TEST(DllExports_LoadExportsAndCreateFactory) {
     CHECK(log.find(marker) == std::string::npos);
     CHECK(log.find("the previous log was kept as ") != std::string::npos);
     CHECK(sfg_test::ReadAll(logDir + L"\\bridge.prev.log") == marker);
-    // Versions (spec 6.10): the test exe has no ReShade or CSP next to it.
+    // Versions (spec 6.10): the test exe has no ReShade next to it.
     CHECK(log.find("ReShade: dxgi.dll is not loaded from the game folder") != std::string::npos);
-    CHECK(log.find("CSP: dwrite.dll is not loaded from the game folder") != std::string::npos);
     const bool driver = std::regex_search(log, std::regex("adapter 0: [^\n]*, driver [0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+"));
     CHECK(driver);
     if (!driver) std::printf("  log:\n%s\n", log.c_str());

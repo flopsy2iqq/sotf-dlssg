@@ -1,14 +1,15 @@
 #pragma once
-// dlssg_for_sm86 (spec 10) is a version.dll proxy next to acs.exe. On
-// Windows 10 the loader binds acs.exe's VERSION.dll import to it. On Windows
-// 11 25H2 a system DLL that acs.exe imports earlier (setupapi and friends,
-// which resolve their own imports from System32 only) loads System32's
-// VERSION.dll first, and the spoof never runs. The bootstrap then loads the
-// spoof by full path, before slInit, when it is the pinned release.
+// dlssg_for_sm86, which runs DLSS-G on RTX 30 (and RTX 20) GPUs, is a
+// version.dll proxy. The game's mod loader RedLoader is a version.dll proxy
+// too, so the installer puts the spoof into <game>\sotf-dlssg\spoof\ and the
+// bootstrap loads it from there by full path, before slInit. A copy the user
+// put next to the game's exe still counts when it is the pinned release: it
+// may be loaded already (UnityPlayer.dll imports VERSION.dll), or the
+// process bound VERSION.dll to System32 and the bootstrap loads it.
 //
-// Other mods use the name version.dll too, MFG-Unlocker among them (issue
-// 2), so a game-folder version.dll is identified before it is called the
-// spoof: by the pinned hash, by MFG-Unlocker's export, or as unknown.
+// Other mods use the name version.dll too, so every such file is identified
+// by the pinned hash or by MFG-Unlocker's export before it is called the
+// spoof.
 #include <windows.h>
 
 #include <cstdint>
@@ -32,40 +33,44 @@ enum class VersionDllKind { Sm86Pin, MfgUnlocker, Unknown };
 VersionDllKind IdentifyVersionDll(const std::string& sha256, bool exportsMfgQuery);
 
 struct SpoofInputs {
-    bool version_loaded = false;        // a module named VERSION.dll is loaded
-    bool loaded_from_game_dir = false;  // ... and it is <game>\version.dll
-    std::wstring loaded_path;           // its full path, for the log
-    std::string loaded_sha256;          // ... the SHA-256 of that file; empty when unknown
-    bool loaded_is_mfg = false;         // ... and it exports kMfgQueryExport
-    bool game_file_exists = false;      // <game>\version.dll exists
-    std::string game_file_sha256;       // lower-case hex; empty when unknown
-    bool game_file_is_mfg = false;      // the file exports kMfgQueryExport (FileExportsName)
-    bool allow_any = false;             // sotf-dlssg.ini spoof_load_any=1
+    // <game>\version.dll in the process.
+    bool game_loaded = false;
+    std::string game_loaded_sha256;  // empty when unknown
+    // <data dir>\spoof\version.dll, the installer's copy.
+    bool own_exists = false;
+    std::string own_sha256;   // lower-case hex; empty when unknown
+    bool own_is_mfg = false;  // it exports kMfgQueryExport (FileExportsName)
+    // <game>\version.dll as a file (looked at only when it is not loaded).
+    bool game_exists = false;
+    std::string game_sha256;
+    bool allow_any = false;  // sotf-dlssg.ini spoof_load_any=1
 };
 
-// NotTheSpoof: the game folder's version.dll is MFG-Unlocker, loaded by the
-// process or not; it is never loaded or counted as the spoof.
-enum class SpoofAction { AlreadyLoaded, NotPresent, LoadExplicitly, Refused, NotTheSpoof };
+enum class SpoofAction {
+    AlreadyLoaded,   // the pinned spoof from the game folder is in the process
+    NotPresent,      // nothing to load
+    LoadOwn,         // load <data dir>\spoof\version.dll
+    LoadGameFolder,  // load <game>\version.dll, the pinned spoof the process did not bind
+    Refused,         // the installer's folder holds something else
+};
 
 struct SpoofDecision {
     SpoofAction action = SpoofAction::NotPresent;
-    VersionDllKind kind = VersionDllKind::Unknown;  // of the game folder's version.dll
     std::string reason;  // for the log
 };
 
-// Pure. A game-folder version.dll the process loaded is AlreadyLoaded when
-// it is the pinned spoof or unknown (another dlssg_for_sm86 build or another
-// mod, named as unknown), NotTheSpoof when it is MFG-Unlocker. One it did
-// not load: LoadExplicitly when it is the pinned spoof, or unknown with
-// spoof_load_any=1; NotTheSpoof when it is MFG-Unlocker, also with
-// spoof_load_any=1; Refused otherwise.
+// Pure, in this order:
+//  1. the game folder's version.dll is loaded and is the pin: AlreadyLoaded;
+//  2. the installer's copy exists: LoadOwn when it is the pin, or anything but
+//     MFG-Unlocker with spoof_load_any=1; Refused otherwise;
+//  3. the game folder's version.dll exists, is not loaded and is the pin:
+//     LoadGameFolder;
+//  4. NotPresent. Another mod's version.dll in the game folder (RedLoader) is
+//     named in the reason and left alone.
 SpoofDecision DecideSpoof(const SpoofInputs& in);
 
-// The panel's StatusLayout::spoofLoaded (PanelSpoofCode) for a decision
-// whose version.dll is loaded: kPanelSpoofPinned for the pinned spoof,
-// kPanelSpoofUnidentified for an unknown one; kPanelSpoofNone for
-// MFG-Unlocker and for every action that loads nothing.
-uint32_t SpoofPanelCode(const SpoofDecision& d);
+// <dataDir>\spoof\version.dll.
+std::wstring SpoofPath(const std::wstring& dataDir);
 
 // True when the PE file exports a function of that name. The file is mapped
 // as an image resource (LOAD_LIBRARY_AS_DATAFILE |

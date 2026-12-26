@@ -25,41 +25,32 @@ namespace sfg {
 extern const GUID IID_ReShadeUnwrappedObject;
 
 class StreamlineRuntime;
-class CameraChannel;
+class CameraRing;
+class FgShared;
 class NgxEvaluateSink;
-class PanelStatusChannel;
-class PanelControlChannel;
+class Probe;
 
 // What FactoryHook knows from the bootstrap (M3). The defaults are what the
-// unit tests need: no NGX hook, the process-wide camera channel.
+// unit tests need: no NGX hook, the process-wide camera ring.
 struct PresenterEnvironment {
     // Install NgxHook once per process (first presenter) and attach this
     // presenter's capture coordinator with NgxHook::SetSink.
     bool install_ngx_hook = false;
-    bool spoof_loaded = false;      // dlssg_for_sm86's version.dll from the game folder
-    uint32_t spoof_panel = 0;       // the panel's spoofLoaded (SpoofPanelCode); 0 in the unit tests
+    bool spoof_loaded = false;      // dlssg_for_sm86 is in the process
     bool mfg_loaded = false;        // MFG-Unlocker is in the process (BootstrapState::mfg_loaded)
-    bool allow_stretching = false;  // dxgi_tweaks.ini ALLOW_STRETCHING=1 (runtime aspect test)
-    // The triple-screen diagnostics run (TripleDiagActive, triple_diag.h):
-    // DLSS-G stays off, and CSP's DLSS evaluates are logged.
-    bool triple_diag = false;
-    // Experimental triple-screen frame generation runs (TripleFgActive): the
-    // gate lets triple-screen mode through, and the panel shows a note.
-    bool triple_fg = false;
-    const CameraChannel* camera = nullptr;  // nullptr: CameraChannel::Get()
-    // Spec 6.9, the in-game panel: the status section the presenter publishes
-    // into and the control section it reads the Lua app's requests from, and
-    // sotf-dlssg.ini for "Save as default". nullptr (the default, and the unit
-    // tests') publishes nothing and reads no request.
-    PanelStatusChannel* status = nullptr;
-    const PanelControlChannel* control = nullptr;
-    std::wstring config_path;
+    CameraRing* camera = nullptr;   // nullptr: CameraRing::Get()
+    // The settings row's side (fg_shared.h): the status the presenter
+    // publishes and the requests it takes. nullptr (the unit tests' default)
+    // publishes nothing and takes no request.
+    FgShared* shared = nullptr;
+    std::wstring config_path;  // sotf-dlssg.ini, for what is saved from the game
+    Probe* probe = nullptr;    // the diagnostic first run (probe.h); nullptr: off
 };
 
 struct PresenterCreateInfo {
-    ID3D11Device* device11 = nullptr;   // CSP's native device
+    ID3D11Device* device11 = nullptr;   // the game's native device
     HWND hwnd = nullptr;                // the game window
-    DXGI_SWAP_CHAIN_DESC1 game_desc{};  // CSP's requested desc
+    DXGI_SWAP_CHAIN_DESC1 game_desc{};  // the game's requested desc
     // M2: the initialised runtime selects the Streamline path; nullptr keeps
     // the plain M1 path (unit tests only; production never proxies without
     // Streamline).
@@ -108,10 +99,9 @@ struct PresenterCreateInfo {
 //    for the Present's value V also covers the capture, whose copy precedes
 //    V's signal on the immediate context (the capture signals nothing,
 //    review finding F1); the gate
-//    (DecideFg) with BuildFrameConstants (frame N-1's snapshot as prev, the
+//    (DecideFg) with BuildFrameConstants (frame N-1's camera as prev, the
 //    subrect as the render size when the camera's aspect differs by more
-//    than 0.5%, reset when originShift changed or frame N-1 had no DLSS-G
-//    inputs) and the video memory guard decides DLSS-G for this Present;
+//    than 0.5%, reset when frame N-1 had no DLSS-G inputs) and the video memory guard decides DLSS-G for this Present;
 //    tags (the open command list, extent {0,0,subrect}) and constants are
 //    set when DLSS-G is on, or with tag_without_fg when the inputs exist;
 //    null tags when the previous frame was tagged and this one is not;
@@ -125,7 +115,7 @@ struct PresenterCreateInfo {
 //    or toggle.
 //  - Resize, SetFullscreenState, ResizeTarget: with DLSS-G on, eOff and null
 //    tags, then the last frame is presented once more with its own token and
-//    the full marker sequence (not a CSP frame); the camera latch restarts.
+//    the full marker sequence (not a game frame); the camera ring is emptied.
 //  - stalls: entering stalled mode sets eOff.
 //  - log lines and stats fields: see the M3 log contract (tests).
 //
@@ -173,34 +163,21 @@ struct PresenterCreateInfo {
 //    "fg: first DLSS-G Present at <m>X (frame <n>): numFramesActuallyPresented
 //    <raw>, status <s>".
 //  - stats: fg_mult=<used> after double_evaluates, before vram_mib.
-// Diagnostic build (GitHub issue 10): the stats line ends with
-// no_evaluate=<n> after vram_mib, the Presents with no DLSS evaluate at all
-// (counted or ignored, FrameCapture::allEvaluates) since the previous one.
-// The in-game panel (spec 6.9), both paths, with env.status and env.control:
-//  - creation: the control record's current requestCounter is the baseline
-//    (a request from before this presenter is never applied), and the
-//    status is published: bridgeState kPanelFgAvailable when Streamline
-//    supports DLSS-G, else kPanelProxyNoFg with the reason as stateReason.
-//  - PresentFrame, first thing after the NGX rescan: one compare of the
-//    control record's seq with the last one seen; when it changed, a seqlock
-//    read (a torn one is retried at the next frame) and DecideControl. A new
-//    request sets the DLSS-G switch exactly as the hotkey does ("fg: panel ->
-//    on|off": the next DLSS-G frame has reset, a failure status is retried),
-//    sets the camera switches for this frame on ("panel: camera_flip_handedness
-//    0 -> 1"; the next DLSS-G frame has reset), asks for a desiredMultiplier
-//    of 2..4 through SetFgMultiplier and applies it in the same frame ("fg:
-//    multiplier <a>X -> <b>X requested"), and with saveAsDefault writes
-//    start_with_fg, both camera switches and fg_multiplier into
-//    env.config_path with WriteIniKeys ("panel: saved ..." and restartNote,
-//    or the WARN "panel: Save as default failed: ..."); the status is
-//    published at once.
-//  - the status is published again after every statistics line (fps, bridge
-//    GPU ms, video memory, per-second counts), at the end of every frame
-//    whose DLSS-G mode or user switch changed, and at the end of a frame
-//    that changed the multiplier's request, Streamline's maximum, the video
-//    memory guard's outcome or note, or switched the headroom to auto; the
-//    final release publishes
-//    kPanelPassThrough, "the game's swap chain was released".
+// The stats line ends with no_evaluate=<n> after vram_mib, the Presents with
+// no DLSS evaluate at all (counted or ignored) since the previous one, and
+// camera_by_jitter=<n>, the captures whose camera record matched by jitter.
+// The settings row (fg_shared.h), both paths, with env.shared:
+//  - PresentFrame first takes a pending request: Off or a multiplier sets the
+//    DLSS-G switch as the hotkey does ("fg: settings menu -> on|off") and asks
+//    for the multiplier in the same frame; a request to save writes
+//    start_with_fg and fg_multiplier into env.config_path.
+//  - the status is published after creation, after every statistics line, at
+//    the end of every frame whose DLSS-G mode or user switch changed, and
+//    when the multiplier, Streamline's maximum or the video memory guard's
+//    outcome changed; the final release publishes PassThrough, "the game's
+//    swap chain was released".
+// Menus (pause_rules.h), with config.pause_in_menus: while the cursor is
+// visible or the game is paused the gate keeps DLSS-G off with the reason.
 
 class D3D12Presenter {
 public:
@@ -291,7 +268,8 @@ public:
     // Counts since creation, the per-second stats fields' totals (tests).
     struct FgTotals {
         uint32_t captures = 0;          // Presents paired with a capture
-        uint32_t camera_fresh = 0;      // ... whose camera snapshot was fresh
+        uint32_t camera_ok = 0;         // ... with a camera record
+        uint32_t camera_by_jitter = 0;  // ... which matched by jitter
         uint32_t tagged = 0;            // Presents whose tags and constants Streamline accepted
         uint32_t fg_frames = 0;         // Presents with DLSS-G on
         uint32_t double_evaluates = 0;  // frames with more than one counted evaluate

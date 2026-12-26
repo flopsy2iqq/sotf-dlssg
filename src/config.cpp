@@ -141,8 +141,11 @@ Config ParseConfig(const IniFile& ini) {
                                  "' (expected error, warn, info or debug); using default");
         }
     }
-    ParseBool(ini.Get("debug", "triple_diag"), "triple_diag", &c.triple_diag, &c.warnings);
-    ParseBool(ini.Get("experimental", "triple_fg"), "triple_fg", &c.triple_fg, &c.warnings);
+    ParseBool(ini.Get(kSection, "pause_in_menus"), "pause_in_menus", &c.pause_in_menus, &c.warnings);
+    ParseBool(ini.Get(kSection, "hudless"), "hudless", &c.hudless, &c.warnings);
+    ParseBool(ini.Get(kSection, "flip_inputs"), "flip_inputs", &c.flip_inputs, &c.warnings);
+    ParseBool(ini.Get(kSection, "settings_row"), "settings_row", &c.settings_row, &c.warnings);
+    ParseBool(ini.Get("debug", "probe"), "probe", &c.probe, &c.warnings);
     // A repeated key is a trap (a hand-added line above an older default
     // block): say which value won.
     for (const auto& [key, values] : ini.Repeats(kSection)) {

@@ -82,7 +82,7 @@ bool WriteUtf8(const std::wstring& path, const std::string& text, std::string* e
     return ok;
 }
 
-// The acs.exe one folder above this program's own (it is installed as
+// The SonsOfTheForest.exe one folder above this program's own (it is installed as
 // <game>\sotf-dlssg\sotf-dlssg-drs.exe); empty when there is none.
 std::wstring DefaultExe() {
     std::wstring self(MAX_PATH, L'\0');
@@ -101,7 +101,7 @@ std::wstring DefaultExe() {
         if (sep == std::wstring::npos) return {};
         self.resize(sep);
     }
-    const std::wstring exe = self + L"\\acs.exe";
+    const std::wstring exe = self + L"\\SonsOfTheForest.exe";
     const DWORD attrs = GetFileAttributesW(exe.c_str());
     return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY) ? exe : std::wstring();
 }

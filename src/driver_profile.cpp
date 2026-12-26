@@ -377,17 +377,4 @@ std::vector<DriverProfileNote> DriverProfileNotes(const DriverProfileReport& rep
     return warnings;
 }
 
-uint32_t DriverNotesPanelCode(const std::vector<DriverProfileNote>& notes) {
-    if (notes.empty()) return 0;
-    for (const DriverProfileNote& n : notes)
-        if (n.kind == DriverNoteKind::Warning) return static_cast<uint32_t>(DriverNoteKind::Warning);
-    return static_cast<uint32_t>(DriverNoteKind::Note);
-}
-
-std::string DriverNotesPanelText(const std::vector<DriverProfileNote>& notes) {
-    for (const DriverProfileNote& n : notes)
-        if (n.kind == DriverNoteKind::Warning) return n.text;
-    return notes.empty() ? std::string() : notes.front().text;
-}
-
 }  // namespace sfg

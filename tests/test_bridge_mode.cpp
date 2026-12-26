@@ -4,13 +4,11 @@
 #include <string>
 
 #include "bootstrap.h"
-#include "compat.h"
 #include "test_framework.h"
 
 using namespace sfg;
 
-// The version comes from CMakeLists.txt; the panel's bridgeVersion holds 31
-// characters, and the release workflow expects the tag v<major.minor.patch>.
+// The version comes from CMakeLists.txt, and the release workflow expects the tag v<major.minor.patch>.
 TEST(Banner_VersionIsMajorMinorPatch) {
     CHECK(std::regex_match(std::string(SFG_VERSION), std::regex(R"(\d+\.\d+\.\d+)")));
 }
@@ -28,56 +26,38 @@ TEST(Banner_NamesTheVersionAndWhatTheBridgeDoes) {
     CHECK(!std::regex_search(line, std::regex(R"(\bM\d\b)")));
 }
 
-// What the bootstrap starts: Streamline, MFG-Unlocker and the camera section
-// only for an enabled bridge outside VR. In VR the game passes through with
-// the VR reason; triple screen and the custom modes are refused per swap
-// chain, as before.
-TEST(BridgeStart_NothingStartsInVrOrWhenDisabled) {
-    CompatInputs in;
-    BridgeStart b = PlanBridgeStart(true, in);
-    CHECK(b.start);
-    CHECK(b.reason.empty());
-    in.camera_mode = "DEFAULT";
-    CHECK(PlanBridgeStart(true, in).start);
-    in.camera_mode = "TRIPLE";
-    CHECK(PlanBridgeStart(true, in).start);
-    in.camera_mode = "__EXT_360";
-    CHECK(PlanBridgeStart(true, in).start);
-    for (const char* mode : {"OPENVR", "OCULUS", "__EXT_OPENXR"}) {
-        in.camera_mode = mode;
-        b = PlanBridgeStart(true, in);
-        CHECK(!b.start);
-        CHECK_EQ(b.reason, std::string("VR (MODE=") + mode +
-                               "): DLSS Frame Generation works only on a monitor, not in a headset; sotf-dlssg stays "
-                               "off in VR");
-        CHECK(b.vr);
-    }
-    // Disabled wins: that is what the user chose.
-    b = PlanBridgeStart(false, in);
-    CHECK(!b.start);
-    CHECK_EQ(b.reason, std::string("disabled in sotf-dlssg.ini"));
-    in.camera_mode = "DEFAULT";
-    b = PlanBridgeStart(false, in);
-    CHECK(!b.start);
-    CHECK(!b.vr);
-    CHECK_EQ(b.reason, std::string("disabled in sotf-dlssg.ini"));
+// What the bootstrap starts: nothing when disabled, which is what the user
+// chose, and nothing in a process without graphics.
+TEST(BridgeStart_NothingStartsWhenDisabledOrHeadless) {
+    CHECK(PlanBridgeStart(true, false).start);
+    CHECK(PlanBridgeStart(true, false).reason.empty());
+    CHECK(!PlanBridgeStart(true, true).start);
+    CHECK(PlanBridgeStart(true, true).reason.find("dedicated server") != std::string::npos);
+    CHECK_EQ(PlanBridgeStart(false, true).reason, std::string("disabled in sotf-dlssg.ini"));
+}
+
+TEST(BridgeStart_TheServerAndBatchModeAreHeadless) {
+    CHECK(IsHeadless(L"D:\\Server\\SonsOfTheForestDS.exe", L""));
+    CHECK(IsHeadless(L"D:\\Game\\SonsOfTheForest.exe", L"SonsOfTheForest.exe -batchmode"));
+    CHECK(IsHeadless(L"D:\\Game\\SonsOfTheForest.exe", L"x -NoGraphics"));
+    CHECK(!IsHeadless(L"D:\\Game\\SonsOfTheForest.exe", L"SonsOfTheForest.exe -screen-width 1920"));
 }
 
 TEST(BridgeMode_DxgiDllIsStandalone) {
-    CHECK(BridgeModeFromPath(L"C:\\Games\\assettocorsa\\dxgi.dll") == BridgeMode::Standalone);
-    CHECK(BridgeModeFromPath(L"C:\\Games\\assettocorsa\\DXGI.DLL") == BridgeMode::Standalone);
-    CHECK(BridgeModeFromPath(L"C:/Games/assettocorsa/Dxgi.dll") == BridgeMode::Standalone);
+    CHECK(BridgeModeFromPath(L"C:\\Games\\Sons Of The Forest\\dxgi.dll") == BridgeMode::Standalone);
+    CHECK(BridgeModeFromPath(L"C:\\Games\\Sons Of The Forest\\DXGI.DLL") == BridgeMode::Standalone);
+    CHECK(BridgeModeFromPath(L"C:/Games/Sons Of The Forest/Dxgi.dll") == BridgeMode::Standalone);
     CHECK(BridgeModeFromPath(L"dxgi.dll") == BridgeMode::Standalone);
-    CHECK(BridgeModeFromPath(L"\\\\?\\C:\\Program Files (x86)\\Steam\\steamapps\\common\\assettocorsa\\dxgi.dll") ==
+    CHECK(BridgeModeFromPath(L"\\\\?\\C:\\Program Files (x86)\\Steam\\steamapps\\common\\Sons Of The Forest\\dxgi.dll") ==
           BridgeMode::Standalone);
 }
 
 TEST(BridgeMode_AnyOtherNameIsProxy) {
-    CHECK(BridgeModeFromPath(L"C:\\Games\\assettocorsa\\sotf-dlssg.dll") == BridgeMode::Proxy);
+    CHECK(BridgeModeFromPath(L"C:\\Games\\Sons Of The Forest\\sotf-dlssg.dll") == BridgeMode::Proxy);
     CHECK(BridgeModeFromPath(L"C:\\dxgi.dll\\sotf-dlssg.dll") == BridgeMode::Proxy);
-    CHECK(BridgeModeFromPath(L"C:\\Games\\assettocorsa\\dxgi.dll.bak") == BridgeMode::Proxy);
-    CHECK(BridgeModeFromPath(L"C:\\Games\\assettocorsa\\mydxgi.dll") == BridgeMode::Proxy);
-    CHECK(BridgeModeFromPath(L"C:\\Games\\assettocorsa\\dxgi") == BridgeMode::Proxy);
+    CHECK(BridgeModeFromPath(L"C:\\Games\\Sons Of The Forest\\dxgi.dll.bak") == BridgeMode::Proxy);
+    CHECK(BridgeModeFromPath(L"C:\\Games\\Sons Of The Forest\\mydxgi.dll") == BridgeMode::Proxy);
+    CHECK(BridgeModeFromPath(L"C:\\Games\\Sons Of The Forest\\dxgi") == BridgeMode::Proxy);
     CHECK(BridgeModeFromPath(L"") == BridgeMode::Proxy);
 }
 
@@ -87,13 +67,13 @@ TEST(BridgeMode_Names) {
 }
 
 TEST(BridgeMode_StandaloneBannerNeverCallsTheBridgeReShade) {
-    const std::string line = GameFolderDxgiLine(true, true, "C:\\AC\\dxgi.dll", "no version resource");
-    CHECK(line == "dxgi.dll: C:\\AC\\dxgi.dll is this bridge (standalone), not ReShade");
+    const std::string line = GameFolderDxgiLine(true, true, "C:\\Game\\dxgi.dll", "no version resource");
+    CHECK(line == "dxgi.dll: C:\\Game\\dxgi.dll is this bridge (standalone), not ReShade");
     CHECK(line.find("ReShade:") == std::string::npos);
 }
 
 TEST(BridgeMode_ProxyBannerNamesReShade) {
-    CHECK(GameFolderDxgiLine(true, false, "C:\\AC\\dxgi.dll", "6.8.0.2155") ==
-          "ReShade: C:\\AC\\dxgi.dll, version 6.8.0.2155");
+    CHECK(GameFolderDxgiLine(true, false, "C:\\Game\\dxgi.dll", "6.8.0.2155") ==
+          "ReShade: C:\\Game\\dxgi.dll, version 6.8.0.2155");
     CHECK(GameFolderDxgiLine(false, false, "", "") == "ReShade: dxgi.dll is not loaded from the game folder");
 }

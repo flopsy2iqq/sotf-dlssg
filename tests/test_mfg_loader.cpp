@@ -37,7 +37,7 @@ const std::string kOtherSha = "2222222222222222222222222222222222222222222222222
 }  // namespace
 
 TEST(Mfg_TheCopyLivesInTheMfgFolderOfTheDataDir) {
-    CHECK(MfgPath(L"D:\\Games\\assettocorsa\\sotf-dlssg") == L"D:\\Games\\assettocorsa\\sotf-dlssg\\mfg\\version.dll");
+    CHECK(MfgPath(L"D:\\Games\\Sons Of The Forest\\sotf-dlssg") == L"D:\\Games\\Sons Of The Forest\\sotf-dlssg\\mfg\\version.dll");
 }
 
 TEST(Mfg_ThePinnedCopyIsLoadedForAnRtx40) {
@@ -96,23 +96,6 @@ TEST(Mfg_NeverLoadedNextToTheSpoof) {
     CHECK(d.reason.find("dlssg_for_sm86") != std::string::npos);
 }
 
-// A game-folder version.dll that is neither the pinned spoof nor
-// MFG-Unlocker counts as the spoof (another dlssg_for_sm86 build or another
-// mod): MFG-Unlocker stays out, and the log does not call that file
-// dlssg_for_sm86 (issue 2).
-TEST(Mfg_AnUnidentifiedVersionDllKeepsItOutAndIsNotCalledTheSpoof) {
-    MfgInputs in = Ready();
-    in.spoof_loaded = true;
-    in.spoof_unidentified = true;
-    const MfgDecision d = DecideMfg(in);
-    CHECK(d.action == MfgAction::Skip);
-    CHECK(!d.warn);
-    CHECK(d.reason.find("unidentified version.dll") != std::string::npos);
-    CHECK(d.reason.find("not the pinned dlssg_for_sm86") != std::string::npos);
-    CHECK(d.reason.find("dlssg_for_sm86 (version.dll in the game folder) is loaded") == std::string::npos);
-    CHECK(d.reason.find("remove") != std::string::npos);
-}
-
 TEST(Mfg_NotLoadedForARenderAdapterThatIsNotAnRtx40) {
     for (GpuArch arch : {GpuArch::Ampere, GpuArch::Blackwell, GpuArch::Turing, GpuArch::NonNvidia, GpuArch::Unknown}) {
         MfgInputs in = Ready();
@@ -145,7 +128,7 @@ TEST(Mfg_AFileThatIsNotThePinIsRefusedWithAWarning) {
 TEST(Mfg_AUsersOwnLoadedCopyIsNotJoinedByOurs) {
     MfgInputs in = Ready();
     in.other_copy_loaded = true;
-    in.other_copy_path = L"D:\\Games\\assettocorsa\\winmm.dll";
+    in.other_copy_path = L"D:\\Games\\Sons Of The Forest\\winmm.dll";
     const MfgDecision d = DecideMfg(in);
     CHECK(d.action == MfgAction::AlreadyLoaded);
     CHECK(d.reason.find("winmm.dll") != std::string::npos);

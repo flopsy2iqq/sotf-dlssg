@@ -54,7 +54,7 @@ struct DriverProfileReport {
 
 // NvAPI_Initialize, DRS CreateSession/LoadSettings, FindApplicationByName(exe
 // path as given; the host exe's full path returns the profile the driver
-// applies to it, while a bare "acs.exe" can match a different profile) for the
+// applies to it, while a bare "SonsOfTheForest.exe" can match a different profile) for the
 // app profile, GetBaseProfile for the global one, GetSetting for the three
 // ids in both profiles (app: only values set in that profile itself),
 // DestroySession.
@@ -76,8 +76,7 @@ bool SmoothMotionDx11Excluded(const DriverProfileReport& report);
 // at 48 characters ("..." marks a cut).
 std::string DrsSettingText(const DrsSetting& s);
 
-// How a finding is shown: StatusLayout::driverWarning (kPanelDriverWarning,
-// kPanelDriverNote) and bridge.log (WARN or INFO).
+// How a finding is shown in bridge.log: WARN or INFO.
 enum class DriverNoteKind : uint32_t { Warning = 1, Note = 2 };
 
 struct DriverProfileNote {
@@ -117,11 +116,5 @@ constexpr char kDriverOverrideNote[] =
 // DLSS-FG warning.
 std::vector<DriverProfileNote> DriverProfileNotes(const DriverProfileReport& report,
                                                   const DriverProfileContext& context);
-
-// Pure, for the panel: StatusLayout::driverWarning (0 none, 1 when there is
-// a warning, 2 when there are only notes), and the text it shows, the first
-// warning, else the first note.
-uint32_t DriverNotesPanelCode(const std::vector<DriverProfileNote>& notes);
-std::string DriverNotesPanelText(const std::vector<DriverProfileNote>& notes);
 
 }  // namespace sfg

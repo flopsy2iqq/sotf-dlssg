@@ -8,8 +8,8 @@
 // pinned release and puts its DLL into <game>\sotf-dlssg\mfg\version.dll:
 // MFG-Unlocker takes its proxy exports from its own file name, and
 // version.dll is one of its names. In that folder nothing binds the file by
-// name (acs.exe and CSP bind VERSION.dll before the bridge runs), and it
-// never takes dlssg_for_sm86's place next to acs.exe. The bootstrap loads it
+// name (UnityPlayer.dll binds VERSION.dll before the bridge runs), and it
+// never takes RedLoader's place next to the game's exe. The bootstrap loads it
 // by full path, before Streamline's interposer, when DecideMfg says so.
 #include <windows.h>
 
@@ -36,11 +36,10 @@ struct PredictedAdapter {
     std::string name;
 };
 
-// The adapter the game is expected to render on, before CSP made its
-// device: the first hardware adapter, which CSP's D3D11CreateDevice(nullptr)
-// takes and a GPU preference for acs.exe moves to the front, when it is
-// NVIDIA; when it is not, the only NVIDIA hardware adapter (an Optimus
-// laptop, where CSP's SELECT_ADAPTER may still pick it; the bridge runs on
+// The adapter the game is expected to render on, before Unity made its
+// device: the first hardware adapter, which Unity takes and a GPU preference
+// for the game's exe moves to the front, when it is NVIDIA; when it is not,
+// the only NVIDIA hardware adapter (an Optimus laptop; the bridge runs on
 // NVIDIA only). Not known without a hardware adapter.
 PredictedAdapter PredictRenderAdapter(const std::vector<AdapterId>& adapters);
 
@@ -66,10 +65,7 @@ struct MfgInputs {
     bool render_adapter_known = false;
     GpuArch render_arch = GpuArch::Unknown;
     std::string render_adapter;  // its name, for the log
-    bool spoof_loaded = false;   // dlssg_for_sm86 (or a game-folder version.dll taken for it) is loaded
-    // ... and that version.dll is neither the pinned spoof nor MFG-Unlocker
-    // (kPanelSpoofUnidentified), so the log does not call it dlssg_for_sm86.
-    bool spoof_unidentified = false;
+    bool spoof_loaded = false;   // dlssg_for_sm86 is loaded
     // A module that exports kMfgQueryExport is loaded already: a copy the
     // user installed (FindLoadedMfgCopy).
     bool other_copy_loaded = false;

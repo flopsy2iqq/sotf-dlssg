@@ -48,6 +48,11 @@ private:
     std::filesystem::path path_;
 };
 
+inline void WriteAll(const std::filesystem::path& p, const std::string& text) {
+    std::ofstream f(p, std::ios::binary);
+    f << text;
+}
+
 inline std::string ReadAll(const std::filesystem::path& p) {
     std::ifstream f(p, std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());

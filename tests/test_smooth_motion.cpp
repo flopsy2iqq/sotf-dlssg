@@ -1,5 +1,5 @@
 // The pure decisions of sotf-dlssg-drs.exe for NVIDIA Smooth Motion
-// (smooth_motion.h): what the installer writes into the "Assetto Corsa"
+// (smooth_motion.h): what the installer writes into the "Sons Of The Forest"
 // driver profile, and what the uninstaller restores.
 #include <string>
 
@@ -142,16 +142,13 @@ TEST(SmoothMotionApisText_NamesTheApis) {
 
 // ---------------------------------------------------------------- profile
 
-// Review finding A-1: NVIDIA ships a predefined profile "ACS" of another game
-// that holds a bare acs.exe; it takes an acs.exe that is not in a folder
-// named assettocorsa, which NVIDIA's "Assetto Corsa" profile needs. Only a
-// predefined profile of another name is foreign: NVIDIA's own "Assetto
-// Corsa" profile and every profile a user made are not.
+// Only a predefined profile of another name is foreign: NVIDIA's own "Sons of
+// the Forest" profile and every profile a user made are not.
 TEST(SmoothMotionProfile_OnlyAnotherGamesPredefinedProfileIsForeign) {
-    CHECK(IsForeignPredefinedProfile(L"ACS", true));
-    CHECK(!IsForeignPredefinedProfile(L"ACS", false));
-    CHECK(!IsForeignPredefinedProfile(L"Assetto Corsa", true));
-    CHECK(!IsForeignPredefinedProfile(L"assetto corsa", true));
-    CHECK(!IsForeignPredefinedProfile(L"Assetto Corsa", false));
-    CHECK(!IsForeignPredefinedProfile(L"My AC", false));
+    CHECK(IsForeignPredefinedProfile(L"Another Game", true));
+    CHECK(!IsForeignPredefinedProfile(L"Another Game", false));
+    CHECK(!IsForeignPredefinedProfile(L"Sons Of The Forest", true));
+    CHECK(!IsForeignPredefinedProfile(L"sons of the forest", true));
+    CHECK(!IsForeignPredefinedProfile(L"Sons Of The Forest", false));
+    CHECK(!IsForeignPredefinedProfile(L"My profile", false));
 }

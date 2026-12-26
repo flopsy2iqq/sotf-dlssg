@@ -65,7 +65,7 @@ std::wstring FromUnicodeString(const NvU16* s);
 
 // The application profile that holds exePath (a full path: NVAPI then
 // returns the profile the driver applies to that very file, while a bare
-// "acs.exe" can match another one). *profile is null when none does (not
+// "SonsOfTheForest.exe" can match another one). *profile is null when none does (not
 // found, or the name is ambiguous); false with *error on another failure.
 bool FindAppProfile(const Api& api, NvDRSSessionHandle session, const std::wstring& exePath,
                     NvDRSProfileHandle* profile, std::string* error);

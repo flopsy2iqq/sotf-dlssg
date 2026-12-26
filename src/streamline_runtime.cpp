@@ -659,7 +659,7 @@ sl::Result StreamlineRuntime::GetDlssgState(bool requestVramEstimate, uint32_t n
 
 sl::Result StreamlineRuntime::SetTagsForFrame(const sl::FrameToken& token, uint32_t viewport, ID3D12Resource* depth,
                                               ID3D12Resource* mvec, const sl::Extent& extent,
-                                              ID3D12GraphicsCommandList* cmdList) {
+                                              ID3D12GraphicsCommandList* cmdList, ID3D12Resource* hudless) {
     Api* api = nullptr;
     {
         std::lock_guard<std::mutex> lock(mu_);
@@ -669,12 +669,15 @@ sl::Result StreamlineRuntime::SetTagsForFrame(const sl::FrameToken& token, uint3
     if (!depth || !mvec) return sl::Result::eErrorMissingInputParameter;
     sl::Resource depthRes(sl::ResourceType::eTex2d, depth, static_cast<uint32_t>(D3D12_RESOURCE_STATE_COMMON));
     sl::Resource mvecRes(sl::ResourceType::eTex2d, mvec, static_cast<uint32_t>(D3D12_RESOURCE_STATE_COMMON));
+    // The picture without the interface, whole: Streamline's default extent.
+    sl::Resource hudlessRes(sl::ResourceType::eTex2d, hudless, static_cast<uint32_t>(D3D12_RESOURCE_STATE_COMMON));
     const sl::ResourceTag tags[] = {
         sl::ResourceTag(&depthRes, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent, &extent),
         sl::ResourceTag(&mvecRes, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, &extent),
+        sl::ResourceTag(&hudlessRes, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent),
     };
     InternalCallScope internal;
-    const sl::Result r = api->slSetTagForFrame(token, sl::ViewportHandle(viewport), tags, 2,
+    const sl::Result r = api->slSetTagForFrame(token, sl::ViewportHandle(viewport), tags, hudless ? 3u : 2u,
                                                static_cast<sl::CommandBuffer*>(cmdList));
     if (r != sl::Result::eOk) LogThrottledFailure("slSetTagForFrame", r);
     return r;
@@ -690,9 +693,10 @@ sl::Result StreamlineRuntime::SetNullTags(const sl::FrameToken& token, uint32_t 
     const sl::ResourceTag tags[] = {
         sl::ResourceTag(nullptr, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent),
         sl::ResourceTag(nullptr, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent),
+        sl::ResourceTag(nullptr, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent),
     };
     InternalCallScope internal;
-    const sl::Result r = api->slSetTagForFrame(token, sl::ViewportHandle(viewport), tags, 2, nullptr);
+    const sl::Result r = api->slSetTagForFrame(token, sl::ViewportHandle(viewport), tags, 3, nullptr);
     if (r != sl::Result::eOk) LogThrottledFailure("slSetTagForFrame(null tags)", r);
     return r;
 }

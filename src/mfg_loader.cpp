@@ -84,16 +84,8 @@ MfgDecision DecideMfg(const MfgInputs& in) {
         d.reason = pinned + " is installed but not loaded: mfg_unlocker=0 in sotf-dlssg.ini";
         return d;
     }
-    if (in.spoof_loaded && in.spoof_unidentified) {
-        d.reason = pinned + " is installed but not loaded: an unidentified version.dll from the game folder is "
-                            "loaded (not the pinned dlssg_for_sm86 and not MFG-Unlocker; it may be another "
-                            "dlssg_for_sm86 build), and MFG-Unlocker is never loaded next to a spoof; remove that "
-                            "version.dll to use MFG-Unlocker";
-        return d;
-    }
     if (in.spoof_loaded) {
-        d.reason = pinned + " is installed but not loaded: dlssg_for_sm86 (version.dll in the game folder) is "
-                            "loaded, and the two are never loaded together";
+        d.reason = pinned + " is installed but not loaded: dlssg_for_sm86 is loaded, and the two are never loaded together";
         return d;
     }
     if (!in.render_adapter_known) {
@@ -148,7 +140,7 @@ std::string MfgLoadedLine(const std::string& path, double ms, const std::string&
 std::string MfgRenderAdapterNote(bool mfgLoaded, bool renderIsAda, const std::string& renderAdapter) {
     if (!mfgLoaded || renderIsAda) return {};
     return "MFG-Unlocker is loaded, but the game renders on " + renderAdapter +
-           ", not an RTX 40; it unlocks nothing there (set a GPU preference for acs.exe in Windows' graphics settings "
+           ", not an RTX 40; it unlocks nothing there (set a GPU preference for SonsOfTheForest.exe in Windows' graphics settings "
            "or the NVIDIA app)";
 }
 

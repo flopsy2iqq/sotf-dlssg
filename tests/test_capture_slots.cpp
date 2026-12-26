@@ -272,7 +272,7 @@ struct Sources {
 };
 
 // R32_TYPELESS depth (DSV | SRV, as CSP's) and R16G16_FLOAT motion vectors.
-Sources MakeCspSources(sfg_test::GpuTestDevices& d, UINT dw, UINT dh, UINT mw, UINT mh, uint32_t seed = 7) {
+Sources MakeGameSources(sfg_test::GpuTestDevices& d, UINT dw, UINT dh, UINT mw, UINT mh, uint32_t seed = 7) {
     Sources s;
     s.expected_depth = FloatDepth(dw, dh);
     s.mv = MvPattern(mw, mh, seed);
@@ -413,7 +413,7 @@ TEST(CaptureSlots_NewSlotsAreEmpty) {
     auto slots = CaptureSlots::Create(d.device11.Get(), d.device12.Get(), &err);
     if (!slots) std::printf("  error: %s\n", err.c_str());
     REQUIRE(slots != nullptr);
-    Sources s = MakeCspSources(d, 16, 16, 16, 16);
+    Sources s = MakeGameSources(d, 16, 16, 16, 16);
     REQUIRE(s.depth && s.mvec);
     for (uint32_t i = 0; i < CaptureSlots::kSlots; ++i) {
         CHECK(!slots->HasTextures(i));
@@ -434,7 +434,7 @@ TEST(CaptureSlots_RecreateSizesEachTextureFromItsOwnSource) {
     std::string err;
     auto slots = CaptureSlots::Create(d.device11.Get(), d.device12.Get(), &err);
     REQUIRE(slots != nullptr);
-    Sources s = MakeCspSources(d, 64, 48, 32, 24);
+    Sources s = MakeGameSources(d, 64, 48, 32, 24);
     REQUIRE(s.depth && s.mvec);
     const bool ok = slots->Recreate(1, s.depth.Get(), s.mvec.Get(), &err);
     if (!ok) std::printf("  error: %s\n", err.c_str());
@@ -461,7 +461,7 @@ TEST(CaptureSlots_RecreateSizesEachTextureFromItsOwnSource) {
     CHECK_EQ(md.Width, 32u);
     CHECK_EQ(md.Height, 24u);
     CHECK_EQ(md.Format, DXGI_FORMAT_R16G16_FLOAT);
-    CHECK_EQ(md.BindFlags, static_cast<UINT>(D3D11_BIND_SHADER_RESOURCE));
+    CHECK_EQ(md.BindFlags, static_cast<UINT>(D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE));
     CHECK_EQ(md.MiscFlags, static_cast<UINT>(D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE));
     CHECK_EQ(slots->MvecFormat(1), DXGI_FORMAT_R16G16_FLOAT);
 
@@ -482,7 +482,7 @@ TEST(CaptureSlots_MatchesComparesFormatSizeAndSampleDesc) {
     std::string err;
     auto slots = CaptureSlots::Create(d.device11.Get(), d.device12.Get(), &err);
     REQUIRE(slots != nullptr);
-    Sources s = MakeCspSources(d, 64, 48, 32, 24);
+    Sources s = MakeGameSources(d, 64, 48, 32, 24);
     REQUIRE(s.depth && s.mvec);
     REQUIRE(slots->Recreate(0, s.depth.Get(), s.mvec.Get(), &err));
     ID3D11Device* dev = d.device11.Get();
@@ -524,7 +524,7 @@ TEST(CaptureSlots_RecreateRefusesUnsupportedSourcesAndLeavesTheSlotEmpty) {
     std::string err;
     auto slots = CaptureSlots::Create(d.device11.Get(), d.device12.Get(), &err);
     REQUIRE(slots != nullptr);
-    Sources s = MakeCspSources(d, 32, 32, 32, 32);
+    Sources s = MakeGameSources(d, 32, 32, 32, 32);
     REQUIRE(s.depth && s.mvec);
     ID3D11Device* dev = d.device11.Get();
     const UINT dsvSrv = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
@@ -587,7 +587,7 @@ TEST(CaptureSlots_RecreateRefusesUnsupportedSourcesAndLeavesTheSlotEmpty) {
 
 // ------------------------------------------------------------ copies
 
-TEST(CaptureSlots_CopyCspSourcesReadsBackOnBothApis) {
+TEST(CaptureSlots_CopyGameSourcesReadsBackOnBothApis) {
     sfg_test::GpuTestDevices d;
     if (!GetDevices(&d)) return;
     Readback12 rb;
@@ -596,7 +596,7 @@ TEST(CaptureSlots_CopyCspSourcesReadsBackOnBothApis) {
     auto slots = CaptureSlots::Create(d.device11.Get(), d.device12.Get(), &err);
     REQUIRE(slots != nullptr);
     // Odd sizes: the dispatch rounds up and the shader must stay in bounds.
-    Sources s = MakeCspSources(d, 37, 21, 37, 21);
+    Sources s = MakeGameSources(d, 37, 21, 37, 21);
     REQUIRE(s.depth && s.mvec);
     REQUIRE(slots->Recreate(2, s.depth.Get(), s.mvec.Get(), &err));
     const bool ok = slots->Copy(d.ctx11.Get(), 2, s.depth.Get(), s.mvec.Get(), &err);
@@ -621,7 +621,7 @@ TEST(CaptureSlots_CopyWithDifferentDepthAndMvSizes) {
         UINT dw, dh, mw, mh;
     };
     for (const Size& z : {Size{64, 40, 32, 20}, Size{20, 30, 41, 17}}) {
-        Sources s = MakeCspSources(d, z.dw, z.dh, z.mw, z.mh);
+        Sources s = MakeGameSources(d, z.dw, z.dh, z.mw, z.mh);
         REQUIRE(s.depth && s.mvec);
         REQUIRE(slots->Recreate(0, s.depth.Get(), s.mvec.Get(), &err));
         REQUIRE(slots->Copy(d.ctx11.Get(), 0, s.depth.Get(), s.mvec.Get(), &err));
@@ -664,7 +664,7 @@ TEST(CaptureSlots_CopyEveryDepthFormat) {
     const UINT w = 29;
     const UINT h = 19;
     const size_t n = static_cast<size_t>(w) * h;
-    Sources base = MakeCspSources(d, w, h, w, h);
+    Sources base = MakeGameSources(d, w, h, w, h);
     REQUIRE(base.mvec);
     for (const Variant& v : variants) {
         std::vector<uint8_t> data;
@@ -743,7 +743,7 @@ TEST(CaptureSlots_CopyMapsTypelessMotionVectors) {
     std::string err;
     auto slots = CaptureSlots::Create(d.device11.Get(), d.device12.Get(), &err);
     REQUIRE(slots != nullptr);
-    Sources s = MakeCspSources(d, 24, 16, 24, 16);
+    Sources s = MakeGameSources(d, 24, 16, 24, 16);
     REQUIRE(s.depth);
     auto mv = MakeFilled(d.device11.Get(), d.ctx11.Get(), 24, 16, DXGI_FORMAT_R16G16_TYPELESS,
                          D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, DXGI_FORMAT_R16G16_TYPELESS,
@@ -764,8 +764,8 @@ TEST(CaptureSlots_PingPongMotionVectorsAcrossTheRing) {
     std::string err;
     auto slots = CaptureSlots::Create(d.device11.Get(), d.device12.Get(), &err);
     REQUIRE(slots != nullptr);
-    Sources a = MakeCspSources(d, 40, 24, 40, 24, 11);
-    Sources b = MakeCspSources(d, 40, 24, 40, 24, 12);
+    Sources a = MakeGameSources(d, 40, 24, 40, 24, 11);
+    Sources b = MakeGameSources(d, 40, 24, 40, 24, 12);
     REQUIRE(a.depth && a.mvec && b.mvec);
     for (uint32_t frame = 0; frame < 7; ++frame) {
         const uint32_t slot = frame % CaptureSlots::kSlots;
@@ -793,7 +793,7 @@ TEST(CaptureSlots_CopyRereadsADepthSourceWithoutAShaderBinding) {
     REQUIRE(slots != nullptr);
     const UINT w = 24;
     const UINT h = 20;
-    Sources base = MakeCspSources(d, w, h, w, h);
+    Sources base = MakeGameSources(d, w, h, w, h);
     REQUIRE(base.mvec);
     std::vector<float> first = FloatDepth(w, h);
     std::vector<float> second(first.size());
@@ -825,7 +825,7 @@ TEST(CaptureSlots_CopyReadsEachOfTwoAlternatingDepthSources) {
     REQUIRE(slots != nullptr);
     const UINT w = 20;
     const UINT h = 12;
-    Sources a = MakeCspSources(d, w, h, w, h);
+    Sources a = MakeGameSources(d, w, h, w, h);
     REQUIRE(a.depth && a.mvec);
     std::vector<float> otherDepth = FloatDepth(w, h);
     for (float& v : otherDepth) v = 1.0f - v;
@@ -850,7 +850,7 @@ TEST(CaptureSlots_CopyRefusesDeferredContext) {
     std::string err;
     auto slots = CaptureSlots::Create(d.device11.Get(), d.device12.Get(), &err);
     REQUIRE(slots != nullptr);
-    Sources s = MakeCspSources(d, 16, 16, 16, 16);
+    Sources s = MakeGameSources(d, 16, 16, 16, 16);
     REQUIRE(slots->Recreate(0, s.depth.Get(), s.mvec.Get(), &err));
     ComPtr<ID3D11DeviceContext> deferred;
     REQUIRE(SUCCEEDED(d.device11->CreateDeferredContext(0, &deferred)));
@@ -868,8 +868,8 @@ TEST(CaptureSlots_CopyRefusesSlotsThatDoNotMatch) {
     std::string err;
     auto slots = CaptureSlots::Create(d.device11.Get(), d.device12.Get(), &err);
     REQUIRE(slots != nullptr);
-    Sources s = MakeCspSources(d, 32, 32, 32, 32);
-    Sources big = MakeCspSources(d, 64, 64, 64, 64);
+    Sources s = MakeGameSources(d, 32, 32, 32, 32);
+    Sources big = MakeGameSources(d, 64, 64, 64, 64);
     REQUIRE(s.depth && s.mvec && big.depth && big.mvec);
     err.clear();
     CHECK(!slots->Copy(d.ctx11.Get(), 0, s.depth.Get(), s.mvec.Get(), &err));  // empty slot
@@ -897,7 +897,7 @@ TEST(CaptureSlots_CopyRestoresComputeState) {
     std::string err;
     auto slots = CaptureSlots::Create(dev, d.device12.Get(), &err);
     REQUIRE(slots != nullptr);
-    Sources s = MakeCspSources(d, 32, 16, 32, 16);
+    Sources s = MakeGameSources(d, 32, 16, 32, 16);
     REQUIRE(slots->Recreate(0, s.depth.Get(), s.mvec.Get(), &err));
 
     // Sentinel state: a compute shader, SRVs in slots 0 and 1, a counter UAV
@@ -994,7 +994,7 @@ TEST(CaptureSlots_CopyReadsADepthBoundAsDepthStencilView) {
     std::string err;
     auto slots = CaptureSlots::Create(dev, d.device12.Get(), &err);
     REQUIRE(slots != nullptr);
-    Sources s = MakeCspSources(d, 32, 16, 32, 16);
+    Sources s = MakeGameSources(d, 32, 16, 32, 16);
     REQUIRE(slots->Recreate(0, s.depth.Get(), s.mvec.Get(), &err));
 
     D3D11_DEPTH_STENCIL_VIEW_DESC dd{};
@@ -1037,7 +1037,7 @@ TEST(CaptureSlots_CopyKeepsTheOutputMergerStateAroundADepthStencilUnbind) {
     std::string err;
     auto slots = CaptureSlots::Create(dev, d.device12.Get(), &err);
     REQUIRE(slots != nullptr);
-    Sources s = MakeCspSources(d, 32, 16, 32, 16);
+    Sources s = MakeGameSources(d, 32, 16, 32, 16);
     REQUIRE(s.depth && s.mvec);
     REQUIRE(slots->Recreate(0, s.depth.Get(), s.mvec.Get(), &err));
 
@@ -1116,7 +1116,7 @@ TEST(CaptureSlots_ViewCacheDropsStaleSources) {
     std::string err;
     auto slots = CaptureSlots::Create(d.device11.Get(), d.device12.Get(), &err);
     REQUIRE(slots != nullptr);
-    Sources first = MakeCspSources(d, 16, 16, 16, 16);
+    Sources first = MakeGameSources(d, 16, 16, 16, 16);
     REQUIRE(first.depth && first.mvec);
     const ULONG baseRefs = RefCount(first.depth.Get());
     REQUIRE(slots->Recreate(0, first.depth.Get(), first.mvec.Get(), &err));
@@ -1126,10 +1126,10 @@ TEST(CaptureSlots_ViewCacheDropsStaleSources) {
 
     // Many other depth sources of the same desc, one after another.
     for (int i = 0; i < 12; ++i) {
-        Sources other = MakeCspSources(d, 16, 16, 16, 16);
+        Sources other = MakeGameSources(d, 16, 16, 16, 16);
         REQUIRE(other.depth);
         REQUIRE(slots->Copy(d.ctx11.Get(), 0, other.depth.Get(), first.mvec.Get(), &err));
-        CHECK(slots->CachedSourceViews() <= 4);
+        CHECK(slots->CachedSourceViews() <= 6);
     }
     d.ctx11->Flush();
     // The first source is no longer cached, so the cache no longer holds it.
@@ -1151,8 +1151,8 @@ TEST(CaptureSlots_ViewCacheDropsASourceUnusedForAFewCopies) {
     REQUIRE(slots != nullptr);
     // After a resize CSP renders into a new depth; the old one must not stay
     // alive in the cache although the cache is far from full.
-    Sources oldDepth = MakeCspSources(d, 16, 16, 16, 16);
-    Sources newDepth = MakeCspSources(d, 16, 16, 16, 16);
+    Sources oldDepth = MakeGameSources(d, 16, 16, 16, 16);
+    Sources newDepth = MakeGameSources(d, 16, 16, 16, 16);
     REQUIRE(oldDepth.depth && newDepth.depth && oldDepth.mvec);
     const ULONG baseRefs = RefCount(oldDepth.depth.Get());
     REQUIRE(slots->Recreate(0, oldDepth.depth.Get(), oldDepth.mvec.Get(), &err));
@@ -1167,8 +1167,8 @@ TEST(CaptureSlots_ViewCacheDropsASourceUnusedForAFewCopies) {
 TEST(CaptureSlots_RecreateManyTimesReleasesEverything) {
     sfg_test::GpuTestDevices d;
     if (!GetDevices(&d)) return;
-    Sources lowRes = MakeCspSources(d, 24, 16, 24, 16);
-    Sources highRes = MakeCspSources(d, 48, 32, 40, 24);
+    Sources lowRes = MakeGameSources(d, 24, 16, 24, 16);
+    Sources highRes = MakeGameSources(d, 48, 32, 40, 24);
     REQUIRE(lowRes.depth && lowRes.mvec && highRes.depth && highRes.mvec);
     d.ctx11->Flush();
     const ULONG dev11Refs = RefCount(d.device11.Get());

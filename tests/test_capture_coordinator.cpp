@@ -3,7 +3,7 @@
 // and markers, the copy into slot N mod 3 (without a shared-fence signal), the
 // refusals (null resources, deferred context, another device, unsupported
 // formats), the recreate rule, CreateFeature, the subrect and MV-scale
-// fallbacks, and the camera latch at a Present without an evaluate.
+// fallbacks, and the camera record each evaluate takes.
 #include <windows.h>
 #include <d3d11_4.h>
 #include <d3d12.h>
@@ -14,8 +14,7 @@
 #include <memory>
 #include <string>
 
-#include "camera_channel.h"
-#include "camera_writer.h"
+#include "camera_ring.h"
 #include "capture_coordinator.h"
 #include "capture_slots.h"
 #include "fence_pair.h"
@@ -23,7 +22,6 @@
 #include "log.h"
 #include "temp_dir.h"
 #include "test_framework.h"
-#include "triple_diag.h"
 
 using Microsoft::WRL::ComPtr;
 using namespace sfg;
@@ -45,14 +43,14 @@ ComPtr<ID3D11Texture2D> Tex(ID3D11Device* device, UINT w, UINT h, DXGI_FORMAT fo
     return tex;
 }
 
-// CSP's DLSS inputs (spec 4): R32_TYPELESS depth, R16G16_FLOAT motion vectors.
-struct CspSources {
+// The game's DLSS inputs: R32_TYPELESS depth, R16G16_FLOAT motion vectors.
+struct GameSources {
     ComPtr<ID3D11Texture2D> depth;
     ComPtr<ID3D11Texture2D> mvec;
 };
 
-CspSources MakeSources(ID3D11Device* device, UINT w, UINT h) {
-    CspSources s;
+GameSources MakeSources(ID3D11Device* device, UINT w, UINT h) {
+    GameSources s;
     s.depth = Tex(device, w, h, DXGI_FORMAT_R32_TYPELESS, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE);
     s.mvec = Tex(device, w, h, DXGI_FORMAT_R16G16_FLOAT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET);
     return s;
@@ -63,35 +61,41 @@ struct Rig {
     sfg_test::GpuTestDevices d;
     std::unique_ptr<FencePair> fences;
     std::unique_ptr<CaptureSlots> slots;
-    sfg_test::TestCameraWriter writer;
-    std::unique_ptr<CameraChannel> camera;
+    CameraRing camera;
     std::unique_ptr<CaptureCoordinator> coord;
     int markers = 0;  // onFirstEvaluate calls
-    TripleDiagLog* tripleDiag = nullptr;  // set before Create
+    bool flip = true;  // set before Create
 
     bool Create() {
         if (!sfg_test::CreateGpuTestDevices(&d)) return false;
         std::string err;
         fences = FencePair::Create(d.device12.Get(), d.device11.Get(), &err);
         slots = CaptureSlots::Create(d.device11.Get(), d.device12.Get(), &err);
-        if (!fences || !slots || !writer.Ok()) {
+        if (!fences || !slots) {
             std::printf("  rig: %s\n", err.c_str());
             return false;
         }
-        camera = std::make_unique<CameraChannel>(writer.Name().c_str());
-        if (!camera->Create(&err)) return false;
         CaptureCoordinator::Deps deps;
         deps.device11 = d.device11.Get();
         deps.slots = slots.get();
         deps.fences = fences.get();
-        deps.camera = camera.get();
+        deps.camera = &camera;
         deps.onFirstEvaluate = [this] { ++markers; };
-        deps.tripleDiag = tripleDiag;
+        deps.flip = flip;
         coord = std::make_unique<CaptureCoordinator>(deps);
         return true;
     }
 
-    NgxEvaluateInputs Inputs(const CspSources& s, ID3D11DeviceContext* ctx = nullptr) const {
+    // What the main thread's hook pushes for a frame with this jitter.
+    void PushCamera(float jitterX, float jitterY, float fov) {
+        CameraRecord c;
+        c.fovVDeg = fov;
+        c.jitterX = jitterX;
+        c.jitterY = jitterY;
+        camera.Push(c);
+    }
+
+    NgxEvaluateInputs Inputs(const GameSources& s, ID3D11DeviceContext* ctx = nullptr) const {
         NgxEvaluateInputs in;
         in.ctx = ctx ? ctx : d.ctx11.Get();
         in.depth = s.depth.Get();
@@ -133,53 +137,135 @@ std::string Ptr(const void* p) {
 
 }  // namespace
 
-TEST(Coordinator_FirstEvaluateLatchesTheCameraAndEmitsMarkersOnce) {
+TEST(Coordinator_EveryEvaluateTakesItsCameraAndMarkersComeOnce) {
     Rig r;
     if (!r.Create()) return;
-    CspSources s = MakeSources(r.d.device11.Get(), 64, 36);
+    GameSources s = MakeSources(r.d.device11.Get(), 64, 36);
     REQUIRE(s.depth && s.mvec);
 
-    r.writer.Write(1);
+    // Nothing pushed yet: captured, without a camera.
     r.coord->OnEvaluate(r.Inputs(s));
     CHECK_EQ(r.markers, 1);
     FrameCapture f = r.coord->EndFrame();
     CHECK_EQ(f.evaluates, 1u);
     CHECK(f.captured);
-    CHECK(f.cameraResult == CameraChannel::ReadResult::Ok);
-    CHECK(!f.cameraFresh);  // the first latch has nothing to compare with
+    CHECK(f.cameraMatch == CameraMatch::None);
 
-    // Frame 2: the app wrote once; two evaluates latch once and emit one pair
-    // of markers; the second evaluate wins for the resources and parameters.
-    r.writer.Write(2);
+    // HDRP hands DLSS the negated jitter. The main thread is two frames ahead.
+    r.PushCamera(-0.25f, 0.125f, 61);
+    r.PushCamera(-0.4f, 0.3f, 62);
     r.coord->OnEvaluate(r.Inputs(s));
-    r.writer.Write(3);  // a write between the evaluates is not seen by this frame
+    f = r.coord->EndFrame();
+    CHECK(f.cameraMatch == CameraMatch::ByJitter);
+    CHECK_EQ(f.camera.fovVDeg, 61.0f);
+    CHECK_EQ(r.camera.Size(), 1u);
+
+    // Two evaluates in one frame: one pair of markers, each its own record,
+    // and the second one wins for the parameters.
+    r.PushCamera(0.5f, 0.125f, 63);
+    NgxEvaluateInputs first = r.Inputs(s);
+    first.jitterX = 0.4f;
+    first.jitterY = -0.3f;
+    r.coord->OnEvaluate(first);
     NgxEvaluateInputs second = r.Inputs(s);
     second.jitterX = 0.5f;
     r.coord->OnEvaluate(second);
-    CHECK_EQ(r.markers, 2);
+    CHECK_EQ(r.markers, 3);
     f = r.coord->EndFrame();
     CHECK_EQ(f.evaluates, 2u);
-    CHECK(f.captured);
-    CHECK(f.cameraFresh);
-    CHECK_EQ(f.camera.frame, 2u);
+    CHECK_EQ(f.camera.fovVDeg, 63.0f);
     CHECK(f.params.jitterX == 0.5f);
+    CHECK_EQ(r.camera.Size(), 0u);
 
-    // Frame 3: the write of 3 came after frame 2's latch, so frame 3 is fresh.
+    // A resize empties the ring.
+    r.PushCamera(-0.25f, 0.125f, 64);
+    r.coord->ResetCamera();
     r.coord->OnEvaluate(r.Inputs(s));
-    f = r.coord->EndFrame();
-    CHECK(f.cameraFresh);
-    CHECK_EQ(f.camera.frame, 3u);
-    // Frame 4 without a write: stale.
+    CHECK(r.coord->EndFrame().cameraMatch == CameraMatch::None);
+}
+
+// HDRP renders upside down in memory: the capture is mirrored, and the
+// vertical signs of the jitter and the motion vectors go with it.
+TEST(Coordinator_FlippedInputsNegateTheVerticalSigns) {
+    for (const bool flip : {true, false}) {
+        Rig r;
+        r.flip = flip;
+        if (!r.Create()) return;
+        GameSources s = MakeSources(r.d.device11.Get(), 64, 36);
+        REQUIRE(s.depth && s.mvec);
+        r.coord->OnEvaluate(r.Inputs(s));
+        const FrameCapture f = r.coord->EndFrame();
+        REQUIRE(f.captured);
+        CHECK_EQ(f.params.jitterX, 0.25f);
+        CHECK_EQ(f.params.jitterY, flip ? 0.125f : -0.125f);
+        CHECK_EQ(f.params.mvScaleX, -64.0f);
+        CHECK_EQ(f.params.mvScaleY, flip ? 36.0f : -36.0f);
+        CHECK_EQ(f.ngxJitterY, -0.125f);
+    }
+}
+
+// A second DLSS view (a scope, a camera item) after the main one is not the
+// frame DLSS-G interpolates.
+TEST(Coordinator_AnotherViewDoesNotReplaceTheMainOne) {
+    Rig r;
+    if (!r.Create()) return;
+    r.coord->SetOutputSize(128, 72);
+    NgxCreateInfo main;
+    main.width = 64;
+    main.height = 36;
+    main.outWidth = 128;
+    main.outHeight = 72;
+    NgxCreateInfo scope = main;
+    scope.outWidth = scope.outHeight = 40;
+    r.coord->OnCreateFeature(1, main);
+    r.coord->OnCreateFeature(2, scope);
+    r.coord->EndFrame();  // off for the frame of the create
+    GameSources s = MakeSources(r.d.device11.Get(), 64, 36);
+    GameSources t = MakeSources(r.d.device11.Get(), 20, 20);
+    REQUIRE(s.depth && s.mvec && t.depth && t.mvec);
+    NgxEvaluateInputs a = r.Inputs(s);
+    a.featureKey = 1;
+    NgxEvaluateInputs b = r.Inputs(t);
+    b.featureKey = 2;
+    r.coord->OnEvaluate(a);
+    r.coord->OnEvaluate(b);
+    FrameCapture f = r.coord->EndFrame();
+    CHECK(f.captured);
+    CHECK_EQ(f.params.renderW, 64u);
+    CHECK_EQ(f.outWidth, 128u);
+}
+
+// The picture without the interface goes into the slot of the frame's
+// capture, from the render target that is the back buffer.
+TEST(Coordinator_CapturesTheBoundBackBufferBeforeTheInterface) {
+    Rig r;
+    if (!r.Create()) return;
+    r.coord->SetOutputSize(128, 72);
+    GameSources s = MakeSources(r.d.device11.Get(), 64, 36);
+    ComPtr<ID3D11Texture2D> back = Tex(r.d.device11.Get(), 128, 72, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET);
+    REQUIRE(s.depth && s.mvec && back);
+    ComPtr<ID3D11RenderTargetView> rtv;
+    REQUIRE(SUCCEEDED(r.d.device11->CreateRenderTargetView(back.Get(), nullptr, &rtv)));
+    r.d.ctx11->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
+    r.coord->CaptureHudless(r.d.ctx11.Get());  // no capture yet in this frame
+    CHECK(!r.coord->EndFrame().hudless);
     r.coord->OnEvaluate(r.Inputs(s));
-    f = r.coord->EndFrame();
-    CHECK(!f.cameraFresh);
-    CHECK_EQ(r.markers, 4);
+    r.coord->CaptureHudless(r.d.ctx11.Get());
+    FrameCapture f = r.coord->EndFrame();
+    CHECK(f.hudless);
+    REQUIRE(r.slots->Hudless12(f.slot) != nullptr);
+    CHECK_EQ(r.slots->Hudless12(f.slot)->GetDesc().Width, 128ull);
+    // Another render target: nothing is copied, and the frame says so.
+    r.d.ctx11->OMSetRenderTargets(0, nullptr, nullptr);
+    r.coord->OnEvaluate(r.Inputs(s));
+    r.coord->CaptureHudless(r.d.ctx11.Get());
+    CHECK(!r.coord->EndFrame().hudless);
 }
 
 TEST(Coordinator_CopiesIntoSlotNmod3AndLeavesTheSharedFenceAlone) {
     Rig r;
     if (!r.Create()) return;
-    CspSources s = MakeSources(r.d.device11.Get(), 64, 36);
+    GameSources s = MakeSources(r.d.device11.Get(), 64, 36);
     REQUIRE(s.depth && s.mvec);
     uint32_t slots[6] = {};
     for (int i = 0; i < 6; ++i) {
@@ -210,12 +296,12 @@ TEST(Coordinator_CopiesIntoSlotNmod3AndLeavesTheSharedFenceAlone) {
 // API to the other: at Present, D3D11 waits for the value W the D3D12 queue
 // signals when it is done with the previous frame (spec 7 steps 4 and 7). A
 // capture during the next frame must not satisfy that wait by itself. Here
-// the D3D12 queue is held before it signals W, CSP's next frame is captured,
+// the D3D12 queue is held before it signals W, the game's next frame is captured,
 // and D3D11's wait for W must still hold until the queue runs.
 TEST(Coordinator_ACaptureDoesNotReleaseTheWaitForTheD3D12Queue) {
     Rig r;
     if (!r.Create()) return;
-    CspSources s = MakeSources(r.d.device11.Get(), 64, 36);
+    GameSources s = MakeSources(r.d.device11.Get(), 64, 36);
     REQUIRE(s.depth && s.mvec);
     ComPtr<ID3D11DeviceContext4> ctx4;
     REQUIRE(SUCCEEDED(r.d.ctx11.As(&ctx4)));
@@ -272,7 +358,7 @@ TEST(Coordinator_ACaptureDoesNotReleaseTheWaitForTheD3D12Queue) {
 TEST(Coordinator_NullResourcesGiveNoCaptureAndKeepTheSlot) {
     Rig r;
     if (!r.Create()) return;
-    CspSources s = MakeSources(r.d.device11.Get(), 64, 36);
+    GameSources s = MakeSources(r.d.device11.Get(), 64, 36);
     REQUIRE(s.depth && s.mvec);
     for (int i = 0; i < 3; ++i) {  // fill all three slots
         r.coord->OnEvaluate(r.Inputs(s));
@@ -303,8 +389,8 @@ TEST(Coordinator_NullResourcesGiveNoCaptureAndKeepTheSlot) {
 TEST(Coordinator_ARefusedLaterEvaluateKeepsTheFramesCapture) {
     Rig r;
     if (!r.Create()) return;
-    CspSources s = MakeSources(r.d.device11.Get(), 64, 36);
-    CspSources other = MakeSources(r.d.device11.Get(), 96, 54);
+    GameSources s = MakeSources(r.d.device11.Get(), 64, 36);
+    GameSources other = MakeSources(r.d.device11.Get(), 96, 54);
     REQUIRE(s.depth && s.mvec && other.depth && other.mvec);
 
     NgxEvaluateInputs noDepth = r.Inputs(s);
@@ -342,10 +428,10 @@ TEST(Coordinator_ARefusedLaterEvaluateKeepsTheFramesCapture) {
     CHECK(r.slots->Matches(f.slot, s.depth.Get(), s.mvec.Get()));
 }
 
-TEST(Coordinator_DeferredContextAndOtherDeviceAreNotCsp) {
+TEST(Coordinator_DeferredContextAndOtherDeviceAreNotTheGames) {
     Rig r;
     if (!r.Create()) return;
-    CspSources s = MakeSources(r.d.device11.Get(), 64, 36);
+    GameSources s = MakeSources(r.d.device11.Get(), 64, 36);
     REQUIRE(s.depth && s.mvec);
     ComPtr<ID3D11DeviceContext> deferred;
     REQUIRE(SUCCEEDED(r.d.device11->CreateDeferredContext(0, &deferred)));
@@ -358,7 +444,7 @@ TEST(Coordinator_DeferredContextAndOtherDeviceAreNotCsp) {
 
     sfg_test::GpuTestDevices other;
     REQUIRE(sfg_test::CreateGpuTestDevices(&other));
-    CspSources os = MakeSources(other.device11.Get(), 64, 36);
+    GameSources os = MakeSources(other.device11.Get(), 64, 36);
     r.coord->OnEvaluate(r.Inputs(os, other.ctx11.Get()));
     f = r.coord->EndFrame();
     CHECK_EQ(f.evaluates, 0u);
@@ -373,7 +459,7 @@ TEST(Coordinator_DeferredContextAndOtherDeviceAreNotCsp) {
 TEST(Coordinator_EveryEvaluateCountsAsSeenAlsoAnIgnoredOne) {
     Rig r;
     if (!r.Create()) return;
-    CspSources s = MakeSources(r.d.device11.Get(), 64, 36);
+    GameSources s = MakeSources(r.d.device11.Get(), 64, 36);
     REQUIRE(s.depth && s.mvec);
     FrameCapture f = r.coord->EndFrame();
     CHECK_EQ(f.allEvaluates, 0u);
@@ -388,7 +474,7 @@ TEST(Coordinator_EveryEvaluateCountsAsSeenAlsoAnIgnoredOne) {
     r.coord->OnEvaluate(r.Inputs(s, deferred.Get()));
     sfg_test::GpuTestDevices other;
     REQUIRE(sfg_test::CreateGpuTestDevices(&other));
-    CspSources os = MakeSources(other.device11.Get(), 64, 36);
+    GameSources os = MakeSources(other.device11.Get(), 64, 36);
     r.coord->OnEvaluate(r.Inputs(os, other.ctx11.Get()));
     f = r.coord->EndFrame();
     CHECK_EQ(f.evaluates, 0u);
@@ -404,7 +490,7 @@ TEST(Coordinator_FirstEvaluateOnAnotherDeviceDescribesBothDevicesOnce) {
     if (!r.Create()) return;
     sfg_test::GpuTestDevices other;
     REQUIRE(sfg_test::CreateGpuTestDevices(&other));
-    CspSources os = MakeSources(other.device11.Get(), 64, 36);
+    GameSources os = MakeSources(other.device11.Get(), 64, 36);
     REQUIRE(os.depth && os.mvec);
     sfg_test::TempDir dir(L"coordinator_mismatch");
     const std::wstring logPath = dir.Str() + L"\\bridge.log";
@@ -434,7 +520,7 @@ TEST(Coordinator_FirstEvaluateOnAnotherDeviceDescribesBothDevicesOnce) {
 TEST(Coordinator_UnsupportedSourceFormatGivesNoCapture) {
     Rig r;
     if (!r.Create()) return;
-    CspSources s;
+    GameSources s;
     s.depth = Tex(r.d.device11.Get(), 64, 36, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_SHADER_RESOURCE);
     s.mvec = Tex(r.d.device11.Get(), 64, 36, DXGI_FORMAT_R16G16_FLOAT, D3D11_BIND_SHADER_RESOURCE);
     REQUIRE(s.depth && s.mvec);
@@ -448,8 +534,8 @@ TEST(Coordinator_UnsupportedSourceFormatGivesNoCapture) {
 TEST(Coordinator_ChangedSourcesWaitForTheGpuBeforeRecreating) {
     Rig r;
     if (!r.Create()) return;
-    CspSources before = MakeSources(r.d.device11.Get(), 64, 36);
-    CspSources after = MakeSources(r.d.device11.Get(), 96, 54);
+    GameSources before = MakeSources(r.d.device11.Get(), 64, 36);
+    GameSources after = MakeSources(r.d.device11.Get(), 96, 54);
     REQUIRE(before.depth && after.depth);
     uint32_t slot0 = 0;
     for (int i = 0; i < 3; ++i) {
@@ -493,7 +579,7 @@ TEST(Coordinator_ChangedSourcesWaitForTheGpuBeforeRecreating) {
 TEST(Coordinator_CreateFeatureTurnsTheFrameOffAndRecreatesEverySlot) {
     Rig r;
     if (!r.Create()) return;
-    CspSources s = MakeSources(r.d.device11.Get(), 64, 36);
+    GameSources s = MakeSources(r.d.device11.Get(), 64, 36);
     REQUIRE(s.depth && s.mvec);
     for (int i = 0; i < 3; ++i) {
         r.coord->OnEvaluate(r.Inputs(s));
@@ -522,112 +608,10 @@ TEST(Coordinator_CreateFeatureTurnsTheFrameOffAndRecreatesEverySlot) {
     CHECK(!r.coord->EndFrame().forcedOff);
 }
 
-// The triple-screen diagnostics see every counted create and evaluate, the
-// evaluate with its textures and its create, whatever the capture makes of it.
-TEST(Coordinator_ReportsCreatesAndEvaluatesToTheTripleDiagnostics) {
-    std::vector<std::string> lines;
-    TripleDiagLog diag([&lines](const std::string& l) { lines.push_back(l); }, 1, 1);
-    Rig r;
-    r.tripleDiag = &diag;
-    if (!r.Create()) return;
-    CspSources s = MakeSources(r.d.device11.Get(), 64, 36);
-    REQUIRE(s.depth && s.mvec);
-    NgxCreateInfo info;
-    info.featureId = 1;
-    info.width = 64;
-    info.height = 36;
-    info.outWidth = 128;
-    info.outHeight = 72;
-    info.createFlags = 2;
-    r.coord->OnCreateFeature(0x5000, info);
-    r.coord->OnEvaluate(r.Inputs(s));
-    NgxEvaluateInputs nulls = r.Inputs(CspSources());
-    r.coord->OnEvaluate(nulls);
-    // Review finding B-2: an evaluate on another device is reported as such,
-    // although the coordinator ignores it.
-    sfg_test::GpuTestDevices other;
-    REQUIRE(sfg_test::CreateGpuTestDevices(&other));
-    CspSources os = MakeSources(other.device11.Get(), 64, 36);
-    REQUIRE(os.depth && os.mvec);
-    r.coord->OnEvaluate(r.Inputs(os, other.ctx11.Get()));
-    // Review finding B-5: an evaluate the hook did not count.
-    NgxUncountedEvaluate deferred;
-    deferred.featureKey = 0x5000;
-    deferred.deferred = true;
-    r.coord->OnUncountedEvaluate(deferred);
-    r.coord->EndFrame();
-    diag.EndFrame(128, 72);
-    std::string all;
-    for (const std::string& l : lines) all += l + "\n";
-    std::printf("%s", all.c_str());
-    CHECK(Has(all, "triple-diag: DLSS feature 0x5000 created: render 64x36, output 128x72"));
-    CHECK(Has(all, "triple-diag: frame 1 evaluate 1: feature 0x5000; context " + Ptr(r.d.ctx11.Get()) +
-                       " immediate, on the game's device; create render 64x36 output 128x72 flags 0x2"));
-    CHECK(Has(all, "Depth " + Ptr(s.depth.Get()) + " 64x36 format 39"));         // DXGI_FORMAT_R32_TYPELESS
-    CHECK(Has(all, "MotionVectors " + Ptr(s.mvec.Get()) + " 64x36 format 34"));  // DXGI_FORMAT_R16G16_FLOAT
-    CHECK(Has(all, "frame 1 evaluate 2: feature 0x5000"));
-    CHECK(Has(all, "Depth none; MotionVectors none"));
-    CHECK(Has(all, "frame 1 evaluate 3: feature 0x5000; context " + Ptr(other.ctx11.Get()) +
-                       " immediate, not on the game's device; "));
-    CHECK(Has(all, "Depth " + Ptr(os.depth.Get()) + " 64x36 format 39"));
-    CHECK(Has(all, "triple-diag: frame 1: 3 DLSS evaluates; not counted: 1 on a deferred context; swap chain 128x72"));
-}
-
-// Review finding B-1: with the triple-screen diagnostics on, the coordinator
-// captures nothing. A frame with evaluates of two sizes would otherwise
-// recreate its capture slot at every turn. The markers and the camera latch
-// of the first evaluate stay, and the diagnostics still see every evaluate.
-TEST(Coordinator_TripleDiagnosticsCaptureNothing) {
-    std::vector<std::string> lines;
-    TripleDiagLog diag([&lines](const std::string& l) { lines.push_back(l); }, 3, 1);
-    Rig r;
-    r.tripleDiag = &diag;
-    if (!r.Create()) return;
-    CspSources narrow = MakeSources(r.d.device11.Get(), 64, 36);
-    CspSources wide = MakeSources(r.d.device11.Get(), 96, 54);
-    REQUIRE(narrow.depth && narrow.mvec && wide.depth && wide.mvec);
-    sfg_test::TempDir dir(L"coordinator_triple_diag");
-    const std::wstring logPath = dir.Str() + L"\\bridge.log";
-    REQUIRE(LogOpen(logPath, LogLevel::Info));
-    constexpr int kFrames = 6;
-    for (int i = 0; i < kFrames; ++i) {
-        r.coord->OnEvaluate(r.Inputs(narrow));
-        r.coord->OnEvaluate(r.Inputs(wide));
-        const FrameCapture f = r.coord->EndFrame();
-        CHECK(!f.captured);
-        CHECK(!f.forcedOff);
-        CHECK(Has(f.reason, "no capture: triple-screen diagnostics"));
-        diag.EndFrame(128, 72);
-    }
-    LogClose();
-    for (uint32_t slot = 0; slot < CaptureSlots::kSlots; ++slot) CHECK(!r.slots->HasTextures(slot));
-    CHECK_EQ(r.markers, kFrames);
-    const std::string log = sfg_test::ReadAll(logPath);
-    // Neither the coordinator's "capture: ..." lines nor the slots' "capture
-    // slot N: ..." lines of a recreate.
-    CHECK_EQ(Count(log, " capture"), static_cast<size_t>(0));
-    if (Count(log, " capture") != 0) std::printf("  log:\n%s\n", log.c_str());
-    std::string all;
-    for (const std::string& l : lines) all += l + "\n";
-    CHECK(Has(all, "triple-diag: frame 3: 2 DLSS evaluates"));
-
-    // Without the diagnostics the same frames capture.
-    Rig plain;
-    if (!plain.Create()) return;
-    CspSources ps = MakeSources(plain.d.device11.Get(), 64, 36);
-    CspSources pl = MakeSources(plain.d.device11.Get(), 96, 54);
-    REQUIRE(ps.depth && ps.mvec && pl.depth && pl.mvec);
-    plain.coord->OnEvaluate(plain.Inputs(ps));
-    plain.coord->OnEvaluate(plain.Inputs(pl));
-    const FrameCapture f = plain.coord->EndFrame();
-    CHECK(f.captured);
-    CHECK(plain.slots->HasTextures(f.slot));
-}
-
 TEST(Coordinator_SubrectZeroFallsBackAndMvScaleZeroIsFlagged) {
     Rig r;
     if (!r.Create()) return;
-    CspSources s = MakeSources(r.d.device11.Get(), 64, 36);
+    GameSources s = MakeSources(r.d.device11.Get(), 64, 36);
     REQUIRE(s.depth && s.mvec);
     // Without a create record: the depth texture's size.
     NgxEvaluateInputs in = r.Inputs(s);
@@ -662,7 +646,7 @@ TEST(Coordinator_SubrectZeroFallsBackAndMvScaleZeroIsFlagged) {
 TEST(Coordinator_ResetIsOredAcrossTheFramesEvaluates) {
     Rig r;
     if (!r.Create()) return;
-    CspSources s = MakeSources(r.d.device11.Get(), 64, 36);
+    GameSources s = MakeSources(r.d.device11.Get(), 64, 36);
     REQUIRE(s.depth && s.mvec);
     NgxEvaluateInputs in = r.Inputs(s);
     in.reset = true;
@@ -678,10 +662,10 @@ TEST(Coordinator_ResetIsOredAcrossTheFramesEvaluates) {
 // source-view cache must not keep CSP's depth texture alive for the rest of
 // the session. After 60 frames without a counted evaluate it is released,
 // and the next evaluate captures as before.
-TEST(Coordinator_ReleasesCspsDepthTextureWhenDlssStops) {
+TEST(Coordinator_ReleasesTheGamesDepthTextureWhenDlssStops) {
     Rig r;
     if (!r.Create()) return;
-    CspSources s = MakeSources(r.d.device11.Get(), 64, 36);
+    GameSources s = MakeSources(r.d.device11.Get(), 64, 36);
     REQUIRE(s.depth && s.mvec);
     const auto refs = [](IUnknown* p) {
         p->AddRef();
@@ -690,64 +674,15 @@ TEST(Coordinator_ReleasesCspsDepthTextureWhenDlssStops) {
     const ULONG alone = refs(s.depth.Get());
     r.coord->OnEvaluate(r.Inputs(s));
     REQUIRE(r.coord->EndFrame().captured);
-    CHECK_EQ(r.slots->CachedSourceViews(), 1u);
+    CHECK_EQ(r.slots->CachedSourceViews(), 2u);
     CHECK(refs(s.depth.Get()) > alone);
     for (int i = 0; i < 59; ++i) CHECK(!r.coord->EndFrame().captured);
-    CHECK_EQ(r.slots->CachedSourceViews(), 1u);  // a short gap keeps the view
+    CHECK_EQ(r.slots->CachedSourceViews(), 2u);  // a short gap keeps the view
     CHECK(!r.coord->EndFrame().captured);          // the 60th frame without an evaluate
     CHECK_EQ(r.slots->CachedSourceViews(), 0u);
     CHECK_EQ(refs(s.depth.Get()), alone);
     r.coord->OnEvaluate(r.Inputs(s));
     CHECK(r.coord->EndFrame().captured);
-    CHECK_EQ(r.slots->CachedSourceViews(), 1u);
+    CHECK_EQ(r.slots->CachedSourceViews(), 2u);
 }
 
-TEST(Coordinator_PresentWithoutEvaluateLatchesTheCamera) {
-    Rig r;
-    if (!r.Create()) return;
-    CspSources s = MakeSources(r.d.device11.Get(), 64, 36);
-    REQUIRE(s.depth && s.mvec);
-    r.writer.Write(1);
-    r.coord->OnEvaluate(r.Inputs(s));
-    r.coord->EndFrame();
-    // A frame without an evaluate in which the app wrote.
-    r.writer.Write(2);
-    FrameCapture f = r.coord->EndFrame();
-    CHECK_EQ(f.evaluates, 0u);
-    CHECK(!f.captured);
-    CHECK_EQ(r.markers, 1);
-    // The next frame has an evaluate but no new write: not fresh, because
-    // the write belonged to the frame before.
-    r.coord->OnEvaluate(r.Inputs(s));
-    f = r.coord->EndFrame();
-    CHECK(!f.cameraFresh);
-}
-
-TEST(Coordinator_ResetCameraMakesTheNextLatchStale) {
-    Rig r;
-    if (!r.Create()) return;
-    CspSources s = MakeSources(r.d.device11.Get(), 64, 36);
-    REQUIRE(s.depth && s.mvec);
-    r.writer.Write(1);
-    r.coord->OnEvaluate(r.Inputs(s));
-    r.coord->EndFrame();
-    r.writer.Write(2);
-    r.coord->ResetCamera();
-    r.coord->OnEvaluate(r.Inputs(s));
-    CHECK(!r.coord->EndFrame().cameraFresh);
-    r.writer.Write(3);
-    r.coord->OnEvaluate(r.Inputs(s));
-    CHECK(r.coord->EndFrame().cameraFresh);
-}
-
-TEST(Coordinator_MissingCameraIsReported) {
-    Rig r;
-    if (!r.Create()) return;
-    CspSources s = MakeSources(r.d.device11.Get(), 64, 36);
-    REQUIRE(s.depth && s.mvec);
-    r.coord->OnEvaluate(r.Inputs(s));  // nothing written yet
-    FrameCapture f = r.coord->EndFrame();
-    CHECK(f.captured);
-    CHECK(f.cameraResult == CameraChannel::ReadResult::NotWritten);
-    CHECK(!f.cameraFresh);
-}

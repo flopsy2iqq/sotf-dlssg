@@ -1,41 +1,3 @@
-// FrameConstants (spec 6.7).
-//
-// Which way CSP's camera side points. The Lua SDK does not say (ac_apps/
-// lib.lua: "cameraLook: Points forward", cameraUp and cameraSide without a
-// word), so the default rests on how scripts use the vectors (paths under
-// the game's extension folder, CSP build installed on 2026-09-28):
-//  - CSP's own code builds side vectors as cross(look, up):
-//    internal/lua-shared/sim/ghost.lua:156, the csp-traffic-tool's
-//    TrafficCar.lua:323, cockpit camera "True Motion" cockpit.lua:2189. A
-//    published app uses ac.getCameraSide() interchangeably with
-//    cross(look, up) (github.com/sug44/FpvDroneForAC src/drone.lua:64/154).
-//    So side = cross(fwd, up); the open question is only which way that
-//    points on screen.
-//  - The screen's right: an app moves the camera by +cameraSide on the Right
-//    arrow key and by -cameraSide on Left (github.com/Sahneisttoll/
-//    AssettoLuaStuff apps/SahneExtra/extras/replay.lua:92-97). Track maps
-//    place world (x, z) at ((x + X_OFFSET) / SCALE_FACTOR,
-//    (z + Z_OFFSET) / SCALE_FACTOR) on map.png with image y downwards
-//    (apps/lua/TrafficTool/src/ui/PedestrianPhoneUI.lua:1174), which is an
-//    unmirrored top-down view only if cross(look, up) is the screen's right.
-//    CSP's chaser cameras name cross(dir, up) "carRight"
-//    (lua/chaser-camera/arcade-mode/camera.lua:37, kirbycam:117).
-//  - Also for it: ac.getCameraDirection() is documented as "pointing
-//    backwards" (ac_apps/lib.lua), so AC's camera matrix looks along its
-//    local -z. That is the right-handed (OpenGL-style) camera convention, in
-//    which the local +x axis is the screen's right.
-//  - Against it, weakly: ghost.lua:140-167 is about car matrices, not the
-//    camera. The up it computes at :166 points up exactly when the front-left
-//    wheel sits at local x > 0 in AC's car frame (car.side is the car's
-//    left), whatever cross(look, up) is. It then places those local wheel
-//    positions along cross(look, up), so its own matrix is unmirrored only
-//    if cross(look, up) is the car's left; in a right-handed world that
-//    ghost matrix is a reflection.
-// Default: side = cross(fwd, up) is the screen's right, so AC's world is
-// right-handed and the view basis (right, up, fwd) has determinant -1. The
-// matrices only need view x to be the screen's right; if the in-game check
-// shows a mirrored reprojection, FrameConstantsOptions::flipHandedness is the
-// fix.
 #include "frame_constants.h"
 
 #include <cmath>
@@ -82,7 +44,7 @@ sl::float4x4 ToSl(const Mat& a) {
     return r;
 }
 
-// One validated snapshot: position, the orthonormal view axes in world space
+// One validated record: position, the orthonormal view axes in world space
 // (right = the screen's right), and the projection parameters.
 struct Camera {
     Vec pos;
@@ -103,10 +65,10 @@ std::string Num(double v) {
 
 bool Finite(const float (&v)[3]) { return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); }
 
-// Checks one snapshot and builds its basis with Gram-Schmidt that keeps fwd:
+// Checks one record and builds its basis with Gram-Schmidt that keeps fwd:
 // fwd normalized, up made orthogonal to fwd, side made orthogonal to both.
 // Each keeps its sign. mirror uses -side as the screen's right.
-bool MakeCamera(const CameraLayout& s, const char* who, bool mirror, Camera* out, std::string* why) {
+bool MakeCamera(const CameraRecord& s, const char* who, bool mirror, Camera* out, std::string* why) {
     const std::string w = std::string(who) + ": ";
     struct Named {
         const char* name;
@@ -150,27 +112,30 @@ bool MakeCamera(const CameraLayout& s, const char* who, bool mirror, Camera* out
     return true;
 }
 
-// Standard non-reversed D3D perspective for row vectors: depth 0 at n, 1 at f.
-Mat Perspective(const Camera& c) {
-    const double ys = 1.0 / std::tan(c.fovY / 2), xs = ys / c.aspect, a = c.f / (c.f - c.n);
+// D3D perspective for row vectors: depth 0 at n and 1 at f, or, reversed, 1
+// at n and 0 at f (Unity's depth buffer).
+Mat Perspective(const Camera& c, bool reversed) {
+    const double ys = 1.0 / std::tan(c.fovY / 2), xs = ys / c.aspect;
+    const double a = reversed ? -c.n / (c.f - c.n) : c.f / (c.f - c.n);
+    const double b = reversed ? c.n * c.f / (c.f - c.n) : -c.n * c.f / (c.f - c.n);
     Mat r;
     r.m[0][0] = xs;
     r.m[1][1] = ys;
     r.m[2][2] = a;
     r.m[2][3] = 1;
-    r.m[3][2] = -c.n * a;
+    r.m[3][2] = b;
     return r;
 }
 
 // Its exact inverse.
-Mat PerspectiveInverse(const Camera& c) {
+Mat PerspectiveInverse(const Camera& c, bool reversed) {
     const double ys = 1.0 / std::tan(c.fovY / 2), xs = ys / c.aspect;
     Mat r;
     r.m[0][0] = 1 / xs;
     r.m[1][1] = 1 / ys;
-    r.m[2][3] = -(c.f - c.n) / (c.n * c.f);
+    r.m[2][3] = (reversed ? 1.0 : -1.0) * (c.f - c.n) / (c.n * c.f);
     r.m[3][2] = 1;
-    r.m[3][3] = 1 / c.n;
+    r.m[3][3] = 1 / (reversed ? c.f : c.n);
     return r;
 }
 
@@ -238,7 +203,7 @@ const char* FirstUnusableField(const sl::Constants& c) {
 
 bool BuildFrameConstants(const ConstantsInput& in, sl::Constants* out, std::string* why) {
     if (!out) return Fail(why, "no output constants");
-    if (!in.cur) return Fail(why, "cur: no camera snapshot");
+    if (!in.cur) return Fail(why, "cur: no camera record");
 
     const bool mirror = in.options.flipHandedness;
     Camera cur, prev;
@@ -259,11 +224,12 @@ bool BuildFrameConstants(const ConstantsInput& in, sl::Constants* out, std::stri
         return Fail(why, "capture: render size " + Num(cap.renderW) + "x" + Num(cap.renderH) + " is zero");
 
     sl::Constants c;
-    const Mat viewToClip = Perspective(cur), clipToView = PerspectiveInverse(cur);
+    const bool reversed = (cap.createFlags & dlss_create_flags::kDepthInverted) != 0;
+    const Mat viewToClip = Perspective(cur, reversed), clipToView = PerspectiveInverse(cur, reversed);
     c.cameraViewToClip = ToSl(viewToClip);
     c.clipToCameraView = ToSl(clipToView);
-    c.clipToPrevClip = ToSl(Mul(Mul(clipToView, ViewToView(cur, prev)), Perspective(prev)));
-    c.prevClipToClip = ToSl(Mul(Mul(PerspectiveInverse(prev), ViewToView(prev, cur)), viewToClip));
+    c.clipToPrevClip = ToSl(Mul(Mul(clipToView, ViewToView(cur, prev)), Perspective(prev, reversed)));
+    c.prevClipToClip = ToSl(Mul(Mul(PerspectiveInverse(prev, reversed), ViewToView(prev, cur)), viewToClip));
 
     c.jitterOffset = sl::float2(cap.jitterX, cap.jitterY);
     c.mvecScale = sl::float2(static_cast<float>(static_cast<double>(cap.mvScaleX) / cap.renderW),
@@ -278,7 +244,7 @@ bool BuildFrameConstants(const ConstantsInput& in, sl::Constants* out, std::stri
     c.cameraFOV = static_cast<float>(cur.fovY);
     c.cameraAspectRatio = static_cast<float>(cur.aspect);
 
-    c.depthInverted = Bool((cap.createFlags & dlss_create_flags::kDepthInverted) != 0);
+    c.depthInverted = Bool(reversed);
     c.cameraMotionIncluded = sl::Boolean::eTrue;
     c.motionVectors3D = sl::Boolean::eFalse;
     c.reset = Bool(cap.ngxReset || (in.cur->flags & kCamJumped) != 0 || !in.prevFrameHadInputs || !in.prev);

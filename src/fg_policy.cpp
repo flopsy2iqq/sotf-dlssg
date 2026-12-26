@@ -2,7 +2,6 @@
 
 #include <cstdio>
 
-#include "camera_layout.h"
 #include "compat.h"
 
 namespace sfg {
@@ -27,40 +26,29 @@ FgGateResult Off(std::string reason, bool perFrame) {
 }  // namespace
 
 FgGateResult DecideFg(const FgGateInputs& in) {
-    if (in.tripleDiag) return Off(kTripleDiagFgReason, false);
     if (!in.supported) return Off("not supported on this adapter", false);
     if (!in.userOn) return Off(UserOffReason(in.userSource), false);
     if (!in.stateFailure.empty()) return Off("DLSS-G status " + in.stateFailure, false);
     if (in.stalled) return Off("D3D12 stall", true);
     if (in.windowMinimized) return Off("game window minimized", true);
     if (!in.aspectRefusal.empty()) return Off(in.aspectRefusal, false);
-    if (!in.captured)
-        return Off(in.captureReason.empty() ? std::string("no DLSS evaluate this frame") : in.captureReason, true);
+    if (!in.pauseReason.empty()) return Off(in.pauseReason, false);
+    if (!in.captured) return Off(in.captureReason.empty() ? std::string(kNoEvaluateReason) : in.captureReason, true);
     if (in.forcedOff) return Off(in.captureReason.empty() ? std::string("capture forced off") : in.captureReason, true);
     if (in.mvScaleMissing) return Off("MV scale missing", true);
     if (!in.cameraOk) return Off("camera: " + (in.cameraReason.empty() ? std::string("missing") : in.cameraReason), true);
-    if (!in.cameraFresh) return Off("camera not fresh", true);
-    if (in.cameraFlags & kCamPaused) return Off("game paused", true);
-    if (in.cameraFlags & kCamMainMenu) return Off("in-game menu open", true);
-    // An accumulation screenshot taken with frame generation on comes out of
-    // very low quality (an OverTake review).
-    if (in.cameraFlags & kCamScreenshot) return Off("accumulation screenshot in progress", true);
-    if ((in.cameraFlags & kCamVR) || ((in.cameraFlags & kCamTriple) && !in.tripleFg))
-        return Off("VR or triple-screen mode", true);
-    if (in.cameraFlags & kCamTripleLayout) return Off(kTripleLayoutFgReason, true);
-    if (in.cameraFlags & kCamCustomMode) return Off("custom rendering mode (360, fisheye or split screen)", true);
     if (!in.constantsOk) return Off("frame constants refused: " + in.constantsWhy, true);
     if (!in.vramRefusal.empty()) return Off(in.vramRefusal, false);
     return FgGateResult{true, std::string(), false};
 }
 
 std::string UserOffReason(const std::string& source) {
-    return "off by the user (" + (source.empty() ? std::string("start_with_fg, the hotkey or the panel") : source) + ")";
+    return "off by the user (" + (source.empty() ? std::string("start_with_fg, the hotkey or the settings menu") : source) + ")";
 }
 
 bool ShouldTag(const FgGateInputs& in, const FgGateResult& gate, bool tagWithoutFg) {
     if (gate.on) return true;
-    return tagWithoutFg && in.captured && in.cameraOk && in.cameraFresh && in.constantsOk;
+    return tagWithoutFg && in.captured && in.cameraOk && in.constantsOk;
 }
 
 std::string TagPathReason(const FgGateInputs& in, const FgGateResult& gate, bool tagWithoutFg) {
@@ -72,6 +60,7 @@ std::string TagPathReason(const FgGateInputs& in, const FgGateResult& gate, bool
     perFrame.stateFailure.clear();
     perFrame.aspectRefusal.clear();
     perFrame.vramRefusal.clear();
+    perFrame.pauseReason.clear();
     const FgGateResult r = DecideFg(perFrame);
     return r.on ? std::string() : r.reason;
 }
@@ -150,8 +139,8 @@ std::string TightText(const VramCheck& c) {
 std::string NotEnoughText(const VramCheck& c) {
     char buf[192];
     std::snprintf(buf, sizeof(buf),
-                  "not enough video memory: frame generation needs %llu MiB, %llu MiB free; lower CSP texture "
-                  "quality, shadows or the render resolution",
+                  "not enough video memory: frame generation needs %llu MiB, %llu MiB free; lower the game's "
+                  "texture quality, shadows or the DLSS quality mode",
                   static_cast<unsigned long long>(c.needMib), static_cast<unsigned long long>(c.freeMib));
     return buf;
 }
@@ -398,12 +387,12 @@ std::string DlssgUnsupportedMessage(const std::string& why, SpoofGpu gpu, bool s
     std::string text = "DLSS-G is not supported on this adapter (" + why + ")";
     switch (gpu) {
         case SpoofGpu::AmpereSm86:
-            if (!spoofLoaded) text += "; RTX 30 or RTX 2050 (Ampere SM86) needs dlssg_for_sm86 (version.dll) in the game folder";
+            if (!spoofLoaded) text += "; RTX 30 or RTX 2050 (Ampere SM86) needs dlssg_for_sm86, which install.bat adds";
             break;
         case SpoofGpu::TuringRtx:
             text += spoofLoaded ? "; dlssg_for_sm86 is loaded, but RTX 20 support is experimental: please report this with "
                                   "sotf-dlssg\\collect-logs.bat"
-                                : "; RTX 20 needs dlssg_for_sm86 (version.dll) in the game folder (experimental on RTX 20)";
+                                : "; RTX 20 needs dlssg_for_sm86, which install.bat adds (experimental on RTX 20)";
             break;
         case SpoofGpu::None:
             break;
@@ -439,9 +428,8 @@ std::string DlssgStatusText(uint32_t status) {
     return text;
 }
 
-std::string RuntimeAspectRefusal(bool allowStretching, uint32_t outW, uint32_t outH, uint32_t chainW,
-                                 uint32_t chainH) {
-    if (allowStretching || !AspectMismatch(outW, outH, chainW, chainH)) return {};
+std::string RuntimeAspectRefusal(uint32_t outW, uint32_t outH, uint32_t chainW, uint32_t chainH) {
+    if (!AspectMismatch(outW, outH, chainW, chainH)) return {};
     char buf[160];
     std::snprintf(buf, sizeof(buf),
                   "aspect: the DLSS output %ux%u differs from the window %ux%u (letterboxed output is not supported)",

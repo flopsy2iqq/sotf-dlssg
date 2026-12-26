@@ -15,7 +15,7 @@ using namespace sfg;
 
 namespace {
 
-const wchar_t kExe[] = L"D:\\Games\\assettocorsa\\acs.exe";
+const wchar_t kExe[] = L"D:\\Games\\Sons Of The Forest\\SonsOfTheForest.exe";
 
 ProfileValue Own(uint32_t v) {
     ProfileValue p;
@@ -24,11 +24,11 @@ ProfileValue Own(uint32_t v) {
     return p;
 }
 
-// The driver settings: one application profile, "Assetto Corsa", that
+// The driver settings: one application profile, "Sons Of The Forest", that
 // holds kExe.
 class FakeStore final : public DriverSettingsStore {
 public:
-    FakeStore() { profile.name = L"Assetto Corsa"; }
+    FakeStore() { profile.name = L"Sons Of The Forest"; }
 
     DrsStatus Read(const std::wstring& exePath, const std::wstring& profileName, SmoothMotionProfile* out,
                    std::string* error) override {
@@ -150,10 +150,10 @@ std::string Flag(const JsonValue& v, const char* key) {
 
 const std::vector<std::string> kReadOnly = {"read"};
 
-// NVIDIA's predefined profile of another game that holds a bare acs.exe
+// NVIDIA's predefined profile of another game that holds a bare SonsOfTheForest.exe
 // (review finding A-1).
 void MakeForeign(FakeStore& store) {
-    store.profile.name = L"ACS";
+    store.profile.name = L"Another Game";
     store.profile.predefined = true;
 }
 
@@ -166,9 +166,9 @@ TEST(DrsArgs_TakesTheThreeForms) {
     std::string error;
     CHECK(ParseDrsArgs({L"smooth-motion", L"status"}, kExe, &a, &error));
     CHECK(a.command == DrsCommand::Status && a.exe == kExe && a.json.empty() && a.log.empty());
-    CHECK(ParseDrsArgs({L"smooth-motion", L"off", L"--exe", L"C:\\AC\\acs.exe", L"--json", L"r.json", L"--log", L"l.txt"},
+    CHECK(ParseDrsArgs({L"smooth-motion", L"off", L"--exe", L"C:\\AC\\SonsOfTheForest.exe", L"--json", L"r.json", L"--log", L"l.txt"},
                        kExe, &a, &error));
-    CHECK(a.command == DrsCommand::Off && a.exe == L"C:\\AC\\acs.exe" && a.json == L"r.json" && a.log == L"l.txt");
+    CHECK(a.command == DrsCommand::Off && a.exe == L"C:\\AC\\SonsOfTheForest.exe" && a.json == L"r.json" && a.log == L"l.txt");
     CHECK(ParseDrsArgs({L"smooth-motion", L"restore", L"--json", L"r.json"}, L"", &a, &error));
     CHECK(a.command == DrsCommand::Restore && a.json == L"r.json");
 }
@@ -207,7 +207,7 @@ TEST(DrsMain_ABadCommandLineChangesNothingAndShowsTheUsage) {
     CHECK(store.calls.empty());
     CHECK(memory.Says("smooth-motion status") && memory.Says("smooth-motion off") && memory.Says("smooth-motion restore"));
     CHECK(DrsUsageText().find("exit code") != std::string::npos);
-    CHECK(DrsUsageText().find("8 another game's predefined driver profile holds acs.exe") != std::string::npos);
+    CHECK(DrsUsageText().find("8 another game's predefined driver profile holds SonsOfTheForest.exe") != std::string::npos);
 }
 
 // ---------------------------------------------------------------- status
@@ -218,14 +218,14 @@ TEST(DrsStatus_ReadsAndSaysWhatOffWouldDo) {
     CHECK_EQ(Run({L"smooth-motion", L"status", L"--json", L"s.json"}, store, memory), kDrsExitOk);
     CHECK(store.calls == kReadOnly);
     CHECK(store.readExe == kExe && store.readName.empty());
-    CHECK(memory.Says("\"Assetto Corsa\""));
+    CHECK(memory.Says("\"Sons Of The Forest\""));
     CHECK(memory.Says("0xB0CC0875") && memory.Says("0xB0D384C0"));
     CHECK(memory.Says("would write 5 (DX12, Vulkan)"));
     const JsonValue j = memory.Json(L"s.json");
     CHECK_EQ(Str(j, "command"), std::string("status"));
     CHECK_EQ(Str(j, "result"), std::string("read"));
     CHECK_EQ(Num(j, "exitCode"), std::string("0"));
-    CHECK_EQ(Str(j, "profile"), std::string("Assetto Corsa"));
+    CHECK_EQ(Str(j, "profile"), std::string("Sons Of The Forest"));
     CHECK_EQ(Str(j, "settingId"), std::string("0xB0CC0875"));
     CHECK_EQ(Own(j, "app"), std::string("absent"));
     CHECK_EQ(Own(j, "global"), std::string("absent"));
@@ -276,15 +276,15 @@ TEST(DrsOff_WritesFiveAndRecordsTheOldState) {
     const std::vector<std::string> calls = {"read", "write 0xB0CC0875=5", "read"};
     CHECK(store.calls == calls);
     // The read-back finds the profile it wrote into by its name.
-    CHECK(store.readName == L"Assetto Corsa");
+    CHECK(store.readName == L"Sons Of The Forest");
     CHECK(store.profile.apis == Own(5));
     CHECK(memory.Says("wrote 5 (DX12, Vulkan)"));
     const JsonValue j = memory.Json(L"r.json");
     CHECK_EQ(Str(j, "command"), std::string("off"));
     CHECK_EQ(Str(j, "result"), std::string("written"));
     CHECK_EQ(Num(j, "exitCode"), std::string("0"));
-    CHECK_EQ(Str(j, "exe"), std::string("D:\\Games\\assettocorsa\\acs.exe"));
-    CHECK_EQ(Str(j, "profile"), std::string("Assetto Corsa"));
+    CHECK_EQ(Str(j, "exe"), std::string("D:\\Games\\Sons Of The Forest\\SonsOfTheForest.exe"));
+    CHECK_EQ(Str(j, "profile"), std::string("Sons Of The Forest"));
     CHECK_EQ(Str(j, "settingId"), std::string("0xB0CC0875"));
     CHECK_EQ(Own(j, "before"), std::string("absent"));
     CHECK_EQ(Num(j, "written"), std::string("5"));
@@ -359,8 +359,7 @@ TEST(DrsOff_NoProfileChangesNothing) {
 
 // ---------------------------------------------------------------- another game's profile
 
-// Review finding A-1: an acs.exe that is not in a folder named assettocorsa
-// gets NVIDIA's predefined "ACS" profile of another game. off changes
+// The driver gives the exe a predefined profile of another game. off changes
 // nothing there, since the change would apply to that game too, and says
 // which profile it is, why, and how to do it by hand.
 TEST(DrsOff_LeavesAnotherGamesPredefinedProfileAlone) {
@@ -369,15 +368,15 @@ TEST(DrsOff_LeavesAnotherGamesPredefinedProfileAlone) {
     Memory memory;
     CHECK_EQ(Run({L"smooth-motion", L"off", L"--json", L"r.json"}, store, memory), kDrsExitForeignProfile);
     CHECK(store.calls == kReadOnly);
-    CHECK(memory.Says("NVIDIA's predefined profile \"ACS\""));
-    CHECK(memory.Says("only matches an acs.exe in a folder named assettocorsa"));
+    CHECK(memory.Says("NVIDIA's predefined profile \"Another Game\""));
+    CHECK(memory.Says("the game's own is \"Sons of the Forest\""));
     CHECK(memory.Says("NVIDIA Profile Inspector"));
     CHECK(memory.Says("to 5 (DX12, Vulkan)"));
     CHECK(memory.Says("the other game"));
     const JsonValue j = memory.Json(L"r.json");
     CHECK_EQ(Str(j, "result"), std::string("foreign-profile"));
     CHECK_EQ(Num(j, "exitCode"), std::string("8"));
-    CHECK_EQ(Str(j, "profile"), std::string("ACS"));
+    CHECK_EQ(Str(j, "profile"), std::string("Another Game"));
     CHECK_EQ(Flag(j, "profilePredefined"), std::string("true"));
     CHECK_EQ(Num(j, "written"), std::string("null"));
 }
@@ -388,7 +387,7 @@ TEST(DrsStatus_SaysThatOffLeavesAnotherGamesPredefinedProfileAlone) {
     Memory memory;
     CHECK_EQ(Run({L"smooth-motion", L"status", L"--json", L"s.json"}, store, memory), kDrsExitForeignProfile);
     CHECK(store.calls == kReadOnly);
-    CHECK(memory.Says("NVIDIA's predefined profile \"ACS\""));
+    CHECK(memory.Says("NVIDIA's predefined profile \"Another Game\""));
     const JsonValue j = memory.Json(L"s.json");
     CHECK_EQ(Str(j, "result"), std::string("foreign-profile"));
     CHECK_EQ(Num(j, "exitCode"), std::string("8"));
@@ -407,7 +406,7 @@ TEST(DrsOff_AnotherGamesProfileWithoutDx11IsNothingToChange) {
     CHECK(memory.Says("nothing to change"));
 }
 
-// NVIDIA's own "Assetto Corsa" profile is predefined too, and a profile the
+// NVIDIA's own "Sons Of The Forest" profile is predefined too, and a profile the
 // user made may have any name: off writes into both.
 TEST(DrsOff_WritesIntoNvidiasAcProfileAndIntoProfilesTheUserMade) {
     {
@@ -420,7 +419,7 @@ TEST(DrsOff_WritesIntoNvidiasAcProfileAndIntoProfilesTheUserMade) {
     }
     {
         FakeStore store;
-        store.profile.name = L"ACS";
+        store.profile.name = L"Another Game";
         Memory memory;
         CHECK_EQ(Run({L"smooth-motion", L"off", L"--json", L"r.json"}, store, memory), kDrsExitOk);
         CHECK(store.profile.apis == Own(5));
@@ -433,11 +432,11 @@ TEST(DrsOff_WritesIntoNvidiasAcProfileAndIntoProfilesTheUserMade) {
 namespace {
 
 // The record off writes, as the installer keeps it.
-std::string Record(const char* before, uint32_t written, const char* profile = "Assetto Corsa",
+std::string Record(const char* before, uint32_t written, const char* profile = "Sons Of The Forest",
                    const char* settingId = "0xB0CC0875") {
     char buf[512];
     std::snprintf(buf, sizeof(buf),
-                  "{\"exe\": \"D:\\\\Games\\\\assettocorsa\\\\acs.exe\", \"profile\": \"%s\", \"settingId\": \"%s\", "
+                  "{\"exe\": \"D:\\\\Games\\\\Sons Of The Forest\\\\SonsOfTheForest.exe\", \"profile\": \"%s\", \"settingId\": \"%s\", "
                   "\"before\": %s, \"written\": %u}",
                   profile, settingId, before, written);
     return buf;
@@ -456,7 +455,7 @@ TEST(DrsRestore_DeletesTheSettingTheInstallCreated) {
     CHECK_EQ(Run({L"smooth-motion", L"restore", L"--json", L"r.json"}, store, memory), kDrsExitOk);
     const std::vector<std::string> calls = {"read", "delete 0xB0CC0875", "read"};
     CHECK(store.calls == calls);
-    CHECK(store.readName == L"Assetto Corsa");
+    CHECK(store.readName == L"Sons Of The Forest");
     CHECK(!store.profile.apis.present);
     CHECK(memory.Says("restored"));
 }
@@ -506,10 +505,10 @@ TEST(DrsRestore_RefusesWhatIsNotARecord) {
     const std::vector<std::string> bad = {
         "not json",
         "{}",
-        Record(kAbsent, 5, "Assetto Corsa", "0x10E41E06"),  // not the Smooth Motion setting
+        Record(kAbsent, 5, "Sons Of The Forest", "0x10E41E06"),  // not the Smooth Motion setting
         Record(kAbsent, 5, ""),                             // no profile
         Record("{\"present\": true, \"value\": null}", 5),   // present without a value
-        "{\"profile\": \"Assetto Corsa\", \"settingId\": \"0xB0CC0875\", \"before\": {\"present\": false}, "
+        "{\"profile\": \"Sons Of The Forest\", \"settingId\": \"0xB0CC0875\", \"before\": {\"present\": false}, "
         "\"written\": null}",
     };
     for (const std::string& text : bad) {

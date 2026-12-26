@@ -1,49 +1,14 @@
 #include "compat.h"
 
-#include <windows.h>
-#include <knownfolders.h>
-#include <shlobj.h>
-
 #include <cmath>
-
-#include "ini.h"
 
 namespace sfg {
 namespace {
 
-std::wstring Join(const std::wstring& dir, const wchar_t* rest) {
-    if (dir.empty()) return rest;
-    const wchar_t last = dir.back();
-    return (last == L'\\' || last == L'/') ? dir + rest : dir + L"\\" + rest;
-}
-
-bool EqualsNoCase(const std::string& a, const char* b) {
-    size_t i = 0;
-    for (; i < a.size() && b[i]; ++i) {
-        char x = a[i];
-        char y = b[i];
-        if (x >= 'a' && x <= 'z') x = static_cast<char>(x - 'a' + 'A');
-        if (y >= 'a' && y <= 'z') y = static_cast<char>(y - 'a' + 'A');
-        if (x != y) return false;
-    }
-    return i == a.size() && b[i] == '\0';
-}
-
-std::string ToUtf8(const std::wstring& w) {
-    if (w.empty()) return {};
-    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
-    if (n <= 0) return {};
-    std::string s(static_cast<size_t>(n), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
-    return s;
-}
-
-// The DLSS 5 add-ons hook CSP's DLSS call; CSP's own Neural Rendering runs
-// together with sotf-dlssg, so the reason offers it instead.
 std::string Dlss5AddOnRefusal(const std::string& addOn) {
     return addOn +
-           " cannot run together with sotf-dlssg yet. Use CSP's built-in Neural Rendering instead, which works with "
-           "sotf-dlssg, or remove the add-on for frame generation.";
+           " hooks the same DLSS call as sotf-dlssg, and the two cannot run together yet; remove the add-on to use "
+           "frame generation";
 }
 
 CompatResult Refuse(std::string reason) {
@@ -63,84 +28,68 @@ std::string ShortProfileName(const std::string& name) {
     return name.substr(0, n) + "...";
 }
 
+bool IsHdrFormat(DXGI_FORMAT f) {
+    return f == DXGI_FORMAT_R16G16B16A16_FLOAT || f == DXGI_FORMAT_R10G10B10A2_UNORM;
+}
+
 }  // namespace
 
 SmoothMotionFix SmoothMotionFixOf(const CompatInputs& in) {
-    if (in.sm_profile.empty()) return SmoothMotionFix::InstallBat;
+    if (in.sm_profile.empty()) return SmoothMotionFix::Installer;
     if (in.sm_dx11_excluded) return SmoothMotionFix::GlobalProfile;
     if (in.sm_profile_foreign) return SmoothMotionFix::ForeignProfile;
-    return SmoothMotionFix::InstallBat;
+    return SmoothMotionFix::Installer;
 }
 
 std::string SmoothMotionRefusal(const CompatInputs& in) {
     switch (SmoothMotionFixOf(in)) {
         case SmoothMotionFix::GlobalProfile:
-            return "NVIDIA Smooth Motion is still on for AC, though the profile \"" + ShortProfileName(in.sm_profile) +
-                   "\" keeps DX11 out; DLSS-G cannot run with it. In NVIDIA Profile Inspector set Smooth Motion - "
-                   "Enabled APIs to 5 in the global profile (\"Base Profile\") too, then restart AC.";
-        case SmoothMotionFix::ForeignProfile:
-            return "NVIDIA Smooth Motion is on for AC; DLSS-G cannot run with it. acs.exe gets another game's NVIDIA "
-                   "profile \"" +
+            return "NVIDIA Smooth Motion is still on for the game, though the profile \"" +
                    ShortProfileName(in.sm_profile) +
-                   "\", which install.bat leaves alone: in NVIDIA Profile Inspector set its Smooth Motion - Enabled "
-                   "APIs to 5, then restart AC.";
-        case SmoothMotionFix::InstallBat:
+                   "\" keeps DX11 out; DLSS-G cannot run with it. In NVIDIA Profile Inspector set Smooth Motion - "
+                   "Enabled APIs to 5 in the global profile (\"Base Profile\") too, then restart the game.";
+        case SmoothMotionFix::ForeignProfile:
+            return "NVIDIA Smooth Motion is on for the game; DLSS-G cannot run with it. SonsOfTheForest.exe gets "
+                   "another game's NVIDIA profile \"" +
+                   ShortProfileName(in.sm_profile) +
+                   "\", which the installer leaves alone: in NVIDIA Profile Inspector set its Smooth Motion - Enabled "
+                   "APIs to 5, then restart the game.";
+        case SmoothMotionFix::Installer:
             break;
     }
-    return "NVIDIA Smooth Motion (the driver's own frame generation) is active for Assetto Corsa, even if the NVIDIA "
-           "App shows it off. It cannot run with DLSS-G. Run install.bat again to turn it off for AC (or see the "
-           "README), then restart the game.";
+    return "NVIDIA Smooth Motion (the driver's own frame generation) is active for Sons Of The Forest, even if the "
+           "NVIDIA App shows it off. It cannot run with DLSS-G. Run install.bat again to turn it off for the game (or "
+           "see the README), then restart the game.";
 }
 
-std::string VrRefusal(const std::optional<std::string>& cameraMode) {
-    if (!cameraMode) return {};
-    for (const char* vr : {"OPENVR", "OCULUS", "__EXT_OPENXR"}) {
-        if (EqualsNoCase(*cameraMode, vr))
-            return "VR (MODE=" + *cameraMode +
-                   "): DLSS Frame Generation works only on a monitor, not in a headset; sotf-dlssg stays off in VR";
-    }
+std::string ChainShapeRefusal(const DXGI_SWAP_CHAIN_DESC1& desc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen) {
+    if (IsHdrFormat(desc.Format))
+        return "HDR output is on (swap chain format " + std::to_string(static_cast<int>(desc.Format)) +
+               "); frame generation supports SDR only for now: turn HDR off in the game, or for the monitor in Windows";
+    const bool flip =
+        desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL || desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    if (!flip || (fullscreen && !fullscreen->Windowed))
+        return "exclusive fullscreen: frame generation needs the game in borderless or windowed mode (Options > "
+               "Display)";
+    if (desc.SampleDesc.Count > 1)
+        return "the swap chain has " + std::to_string(desc.SampleDesc.Count) + " samples per pixel";
+    if (desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM)
+        return "unsupported swap chain format " + std::to_string(static_cast<int>(desc.Format)) +
+               " (expected R8G8B8A8_UNORM)";
     return {};
 }
 
-bool AspectMismatch(double videoW, double videoH, double swapW, double swapH) {
-    if (videoW == 0 || videoH == 0 || swapW == 0 || swapH == 0) return false;
-    // |(vW/vH) / (sW/sH) - 1| > 0.005, rearranged to
-    // 200 * |vW*sH - vH*sW| > |vH*sW| so that integer sizes compare exactly
+bool AspectMismatch(double aW, double aH, double bW, double bH) {
+    if (aW == 0 || aH == 0 || bW == 0 || bH == 0) return false;
+    // |(aW/aH) / (bW/bH) - 1| > 0.005, rearranged to
+    // 200 * |aW*bH - aH*bW| > |aH*bW| so that integer sizes compare exactly
     // (0.005 has no exact binary representation).
-    return 200.0 * std::fabs(videoW * swapH - videoH * swapW) > std::fabs(videoH * swapW);
+    return 200.0 * std::fabs(aW * bH - aH * bW) > std::fabs(aH * bW);
 }
 
-CompatResult EvaluateCompat(const CompatInputs& in, unsigned swapWidth, unsigned swapHeight) {
+CompatResult EvaluateCompat(const CompatInputs& in) {
     if (in.nvpresent_caller) return Refuse(SmoothMotionRefusal(in));
-    if (in.old_swapchain == 1) return Refuse("OLD_SWAPCHAIN=1 is not supported");
-    if (in.exclusive_fullscreen == 1) return Refuse("EXCLUSIVE_FULLSCREEN=1 is not supported");
-    if (in.hdr_enabled == 1) return Refuse("HDR output is not supported");
-    if (in.fsr_active.value_or(0) != 1 || in.fsr_old_implementation.value_or(0) != 3)
-        return Refuse("CSP upscaler is not DLSS (need [FSR] ACTIVE=1, OLD_IMPLEMENTATION=3)");
-    if (in.aasamples && *in.aasamples > 1)
-        return Refuse("MSAA is on: AASAMPLES=" + std::to_string(*in.aasamples) + " in " +
-                      (in.video_ini_path.empty() ? std::string("video.ini") : in.video_ini_path) +
-                      " (read at game start); set Anti-aliasing to Off in Content Manager > Settings > Assetto Corsa > "
-                      "Video");
-    // Triple-screen mode with [debug] triple_diag=1 goes on to the next
-    // rules: the diagnostics of triple_diag.h.
-    if (in.camera_mode && !EqualsNoCase(*in.camera_mode, "DEFAULT") &&
-        !((in.triple_diag || in.triple_fg) && EqualsNoCase(*in.camera_mode, "TRIPLE"))) {
-        const std::string vr = VrRefusal(in.camera_mode);
-        if (!vr.empty()) return Refuse(vr);
-        const std::string& mode = *in.camera_mode;
-        if (EqualsNoCase(mode, "TRIPLE"))
-            return Refuse("camera mode " + mode +
-                          " (triple screen) is not supported yet; [experimental] triple_fg=1 in sotf-dlssg.ini tries "
-                          "frame generation on flat triple screens");
-        if (mode.size() > 6 && EqualsNoCase(mode.substr(0, 6), "__EXT_"))
-            return Refuse("custom rendering mode " + mode + " (360, fisheye or split screen) is not supported");
-        return Refuse("camera mode " + mode + " is not supported");
-    }
-    if (in.allow_stretching.value_or(0) != 1 && in.video_width && in.video_height &&
-        AspectMismatch(static_cast<double>(*in.video_width), static_cast<double>(*in.video_height), swapWidth,
-                       swapHeight))
-        return Refuse("video.ini aspect ratio differs from the window; letterboxed output is not supported in v1");
+    if (!in.chain_refusal.empty()) return Refuse(in.chain_refusal);
     if (in.dlss5_bridge_loaded)
         return Refuse(Dlss5AddOnRefusal("DLSS 5 Bridge (" +
                                         (in.dlss5_bridge_file.empty() ? std::string("dlss5-bridge.addon64")
@@ -151,34 +100,8 @@ CompatResult EvaluateCompat(const CompatInputs& in, unsigned swapWidth, unsigned
     return CompatResult();
 }
 
-CompatInputs ReadCompatInputs(const std::wstring& gameDir, const std::wstring& docsAcDir) {
-    const std::wstring cspBase = Join(gameDir, L"extension\\config\\");
-    const std::wstring cspOver = Join(docsAcDir, L"cfg\\extension\\");
-    const auto tweaksBase = IniFile::Load(cspBase + L"dxgi_tweaks.ini");
-    const auto tweaksOver = IniFile::Load(cspOver + L"dxgi_tweaks.ini");
-    const auto gfxBase = IniFile::Load(cspBase + L"graphics_adjustments.ini");
-    const auto gfxOver = IniFile::Load(cspOver + L"graphics_adjustments.ini");
-    const auto fxBase = IniFile::Load(cspBase + L"extra_fx.ini");
-    const auto fxOver = IniFile::Load(cspOver + L"extra_fx.ini");
-    const std::wstring videoPath = Join(docsAcDir, L"cfg\\video.ini");
-    const auto video = IniFile::Load(videoPath);
-
+CompatInputs ReadCompatInputs() {
     CompatInputs in;
-    in.old_swapchain = ToInt(LayeredGet(tweaksBase, tweaksOver, "COMPATIBILITY", "OLD_SWAPCHAIN"));
-    in.exclusive_fullscreen = ToInt(LayeredGet(tweaksBase, tweaksOver, "COMPATIBILITY", "EXCLUSIVE_FULLSCREEN"));
-    in.allow_stretching = ToInt(LayeredGet(tweaksBase, tweaksOver, "COMPATIBILITY", "ALLOW_STRETCHING"));
-    in.hdr_enabled = ToInt(LayeredGet(tweaksBase, tweaksOver, "HDR", "ENABLED"));
-    in.fsr_active = ToInt(LayeredGet(gfxBase, gfxOver, "FSR", "ACTIVE"));
-    in.fsr_old_implementation = ToInt(LayeredGet(gfxBase, gfxOver, "FSR", "OLD_IMPLEMENTATION"));
-    in.extra_fx_enabled = ToInt(LayeredGet(fxBase, fxOver, "BASIC", "ENABLED"));
-    in.extra_fx_allow_in_triple = ToInt(LayeredGet(fxBase, fxOver, "BASIC", "ALLOW_IN_TRIPLE"));
-    in.video_ini_path = ToUtf8(videoPath);
-    if (video) {
-        in.aasamples = ToInt(video->Get("VIDEO", "AASAMPLES"));
-        in.video_width = ToInt(video->Get("VIDEO", "WIDTH"));
-        in.video_height = ToInt(video->Get("VIDEO", "HEIGHT"));
-        in.camera_mode = video->Get("CAMERA", "MODE");
-    }
     in.hags_on = ReadHagsEnabled();
     in.dlss5_bridge_file = LoadedDlss5BridgeFile();
     in.dlss5_bridge_loaded = !in.dlss5_bridge_file.empty();
@@ -203,25 +126,6 @@ bool ReadHagsEnabled() {
     const LSTATUS st = RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers",
                                     L"HwSchMode", RRF_RT_REG_DWORD, nullptr, &value, &size);
     return st == ERROR_SUCCESS && value == 2;
-}
-
-std::wstring DocumentsAcDir() {
-    const DWORD needed = GetEnvironmentVariableW(L"SOTFDLSSG_DOCS_DIR", nullptr, 0);
-    if (needed > 1) {
-        std::wstring env(needed, L'\0');
-        const DWORD n = GetEnvironmentVariableW(L"SOTFDLSSG_DOCS_DIR", env.data(), needed);
-        if (n > 0 && n < needed) {
-            env.resize(n);
-            return env;
-        }
-    }
-
-    PWSTR docs = nullptr;
-    std::wstring result;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, KF_FLAG_DEFAULT, nullptr, &docs)) && docs)
-        result = Join(docs, L"Assetto Corsa");
-    CoTaskMemFree(docs);
-    return result;
 }
 
 }  // namespace sfg

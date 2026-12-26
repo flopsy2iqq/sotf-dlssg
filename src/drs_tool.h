@@ -3,12 +3,12 @@
 // its commands and its exit codes. Plain console output, no network, no
 // question asked:
 //
-//   sotf-dlssg-drs.exe smooth-motion status  [--exe <acs.exe>] [--json <file>] [--log <file>]
-//   sotf-dlssg-drs.exe smooth-motion off     [--exe <acs.exe>] --json <file> [--log <file>]
+//   sotf-dlssg-drs.exe smooth-motion status  [--exe <SonsOfTheForest.exe>] [--json <file>] [--log <file>]
+//   sotf-dlssg-drs.exe smooth-motion off     [--exe <SonsOfTheForest.exe>] --json <file> [--log <file>]
 //   sotf-dlssg-drs.exe smooth-motion restore --json <record> [--log <file>]
 //
 // status reads the two Smooth Motion settings (smooth_motion.h) of the
-// driver profile that holds acs.exe and of the global profile, and says
+// driver profile that holds SonsOfTheForest.exe and of the global profile, and says
 // what off would do. off clears the DX11 bit of "Smooth Motion - Enabled
 // APIs" in that profile (PlanSmoothMotionOff) and writes the record of the
 // change into --json: before, written and the profile; the installer keeps
@@ -17,7 +17,7 @@
 // with kDrsExitForeignProfile and say how to change it by hand. restore reads such a record and puts the old state
 // back (PlanRestore), only while the profile still holds the value written.
 // Every change is read back from a fresh load of the driver settings.
-// --exe defaults to the acs.exe one folder above the helper's own (it is
+// --exe defaults to the SonsOfTheForest.exe one folder above the helper's own (it is
 // installed as <game>\sotf-dlssg\sotf-dlssg-drs.exe). --log also writes the
 // text into a file (UTF-8): the console window of an elevated run closes
 // with it. Writing the driver settings needs administrator rights; reading
@@ -33,12 +33,12 @@ namespace sfg {
 constexpr int kDrsExitOk = 0;          // done, nothing to change, or (status) read
 constexpr int kDrsExitUsage = 1;       // a bad command line: nothing was read or changed
 constexpr int kDrsExitNoDriver = 2;    // NVAPI or the driver settings could not be read
-constexpr int kDrsExitNoProfile = 3;   // no driver profile holds acs.exe; restore: the recorded profile is gone
+constexpr int kDrsExitNoProfile = 3;   // no driver profile holds SonsOfTheForest.exe; restore: the recorded profile is gone
 constexpr int kDrsExitNeedsAdmin = 4;  // saving needs administrator rights; nothing was changed
 constexpr int kDrsExitFailed = 5;      // the change failed, or the driver settings read back differently
 constexpr int kDrsExitChanged = 6;     // restore: changed since it was written; left as it is
 constexpr int kDrsExitFile = 7;        // --json could not be written, or (restore) read as a record
-// status and off: the profile that holds acs.exe is another game's
+// status and off: the profile that holds SonsOfTheForest.exe is another game's
 // predefined one (IsForeignPredefinedProfile) and DX11 is among its APIs;
 // off leaves it alone, nothing was changed.
 constexpr int kDrsExitForeignProfile = 8;

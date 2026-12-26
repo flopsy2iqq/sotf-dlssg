@@ -1,5 +1,5 @@
 #pragma once
-// sotf-dlssg.ini, section [bridge] (spec 6.10). Missing keys keep their
+// sotf-dlssg.ini, sections [bridge] and [debug]. Missing keys keep their
 // defaults; an invalid value keeps the default and is reported in warnings.
 #include <string>
 #include <vector>
@@ -20,9 +20,10 @@ struct Config {
     bool enabled = true;           // enabled=1
     bool start_with_fg = true;     // start_with_fg=1
     Hotkey hotkey;                 // hotkey=ctrl+f10
-    unsigned max_frame_latency = 0;  // 0 = unset; 1..16 overrides CSP's value
+    unsigned max_frame_latency = 0;  // 0 = unset; 1..16 overrides the game's value
     LogLevel log_level = LogLevel::Info;  // log_level=error|warn|info|debug
-    // M3. Camera A/B switches of spec 6.7 (FrameConstantsOptions).
+    // Camera A/B switches (FrameConstantsOptions), for a game update that
+    // changes a convention.
     bool camera_flip_handedness = false;  // camera_flip_handedness=0|1 (flipHandedness)
     bool camera_negate_side = false;      // camera_negate_side=0|1 (negateSide)
     // When Streamline says DLSS-G is unsupported: 0 fails the presenter, so the
@@ -57,16 +58,25 @@ struct Config {
     // (ChooseFgMultiplier, DecideVramMultiplier); SetFgMultiplier changes it
     // at runtime.
     unsigned fg_multiplier = 2;  // fg_multiplier=2|3|4
-    // Section [debug]. The triple-screen diagnostics of 1.3.0
-    // (triple_diag.h): in triple-screen mode the bridge proxies the swap
-    // chain with frame generation off and logs CSP's DLSS evaluates; 0 keeps
-    // triple-screen mode refused.
-    bool triple_diag = false;  // [debug] triple_diag=0|1
-    // Section [experimental]. Frame generation in triple-screen mode (1.3.0):
-    // compat lets triple-screen mode through, and the CSP app writes one
-    // camera for the whole frame of flat, symmetric screens; triple_diag=1
-    // wins and keeps frame generation off.
-    bool triple_fg = false;  // [experimental] triple_fg=0|1
+    // 1 presents real frames only while the mouse cursor is visible or the
+    // game is paused (menus, the inventory), so that DLSS-G does not
+    // interpolate text and cursors (pause_rules.h).
+    bool pause_in_menus = true;  // pause_in_menus=0|1
+    // 1 gives DLSS-G the frame without the HUD as well, so that the HUD does
+    // not smear; it turns itself off when the frame cannot be captured
+    // (hudless.h).
+    bool hudless = true;  // hudless=0|1
+    // HDRP renders the scene upside down in memory (row 0 is the bottom) and
+    // flips it only when it writes the back buffer. DLSS-G compares depth and
+    // motion vectors with the back buffer, so the capture flips them; 0
+    // passes them as the game has them (capture_slots.h).
+    bool flip_inputs = true;  // flip_inputs=0|1
+    // 1 adds the game's own settings row (Off/2X/3X/4X) to its graphics
+    // options (game_menu.h).
+    bool settings_row = true;  // settings_row=0|1
+    // Section [debug]. The diagnostic first run: logs what the mod sees of
+    // the game, bounded (probe.h).
+    bool probe = false;  // [debug] probe=0|1
     std::vector<std::string> warnings;    // human-readable parse problems
 };
 
