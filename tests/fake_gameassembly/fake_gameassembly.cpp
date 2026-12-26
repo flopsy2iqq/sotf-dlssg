@@ -177,14 +177,26 @@ __declspec(noinline) void InternalRender(void* self, const Parameters* p, void* 
     ++g.dlssPasses;
 }
 
-__declspec(noinline) void OverlayPass(void* self, void* data, RenderGraphContext* context, const void* method) {
-    for (const auto& c : context->cmd->commands) c();  // ExecuteCommandBuffer
-    context->cmd->commands.clear();
-    g.overlayOrder = static_cast<uint32_t>(g.eventsRun);
-    g_sinkhole = g_sinkhole + (self ? 1 : 0) + (data ? 1 : 0) + (method ? 1 : 0);
-    if (g_sinkhole > 1000000) OverlayPass(self, data, context, method);
-    ++g.overlayPasses;
+struct FinalTargetData : Object {
+    void (*bind)(void*) = nullptr;
+    void* user = nullptr;
+};
+bool g_bound = false;  // the running pass has bound its target
+
+__declspec(noinline) void FinalTargetPass(void* self, FinalTargetData* data, RenderGraphContext* context,
+                                          const void* method) {
+    const FinalTargetData d = *data;
+    context->cmd->commands.push_back([d] {
+        if (d.bind) d.bind(d.user);
+        g_bound = true;
+    });
+    g_sinkhole = g_sinkhole + (self ? 1 : 0) + (method ? 1 : 0);
+    if (g_sinkhole > 1000000) FinalTargetPass(self, data, context, method);
+    ++g.finalTargetPasses;
 }
+
+// HDRP's own interface pass: there, but only for HDR displays.
+void OverlayPass(void*, void*, RenderGraphContext*, const void*) {}
 
 __declspec(noinline) void PageUpdate(Page* self, const void* method) {
     g_sinkhole = g_sinkhole + (self ? 1 : 0) + (method ? 1 : 0);
@@ -200,6 +212,7 @@ void IssueEvent(CommandBuffer* cmd, void (*callback)(int, void*), int id, void* 
     cmd->commands.push_back([=] {
         callback(id, data);
         ++g.eventsRun;
+        if (!g_bound) ++g.eventsUnbound;
     });
 }
 bool CursorVisible() { return g.cursorVisible; }
@@ -439,12 +452,18 @@ void RunDlssPass(void* camera) {
     static Object pass, resources;
     InternalRender(&pass, &p, &resources, g_cmd, nullptr);
 }
-void RunOverlayPass() {
-    static Object lambda, data;
+void RunFinalTargetPass(void (*bindTarget)(void*), void* user) {
+    static Object lambda;
     static RenderGraphContext context;
+    FinalTargetData data;
+    data.bind = bindTarget;
+    data.user = user;
     context.cls = cContext;
     context.cmd = g_cmd;
-    OverlayPass(&lambda, &data, &context, nullptr);
+    g_bound = false;
+    FinalTargetPass(&lambda, &data, &context, nullptr);
+    for (const auto& c : g_cmd->commands) c();  // ExecuteCommandBuffer, Submit
+    g_cmd->commands.clear();
 }
 
 const std::string kHdrp = "UnityEngine.Rendering.HighDefinition";
@@ -488,12 +507,16 @@ void Build() {
       "System.Void", none, reinterpret_cast<void*>(&InternalRender));
     Class* pipeline = C(kHdrp.c_str(), "HDRenderPipeline");
     C("", "RenderScreenSpaceOverlayData", nullptr, pipeline);
+    C("", "SetFinalTargetPassData", nullptr, pipeline);
     Class* lambdas = C("", "<>c", nullptr, pipeline);
     const std::string graph = "UnityEngine.Experimental.Rendering.RenderGraphModule";
     M(lambdas, "<RenderSky>b__77_0", {}, "System.Void", none);
     M(lambdas, "<RenderScreenSpaceOverlayUI>b__1200_0",
       {kHdrp + ".HDRenderPipeline.RenderScreenSpaceOverlayData", graph + ".RenderGraphContext"}, "System.Void", none,
       reinterpret_cast<void*>(&OverlayPass));
+    M(lambdas, "<SetFinalTarget>b__1100_0",
+      {kHdrp + ".HDRenderPipeline.SetFinalTargetPassData", graph + ".RenderGraphContext"}, "System.Void", none,
+      reinterpret_cast<void*>(&FinalTargetPass));
     cContext = C(graph.c_str(), "RenderGraphContext");
     F(cContext, "cmd", "UnityEngine.Rendering.CommandBuffer", offsetof(RenderGraphContext, cmd), cCommandBuffer);
     g_cmd = new CommandBuffer();
@@ -637,7 +660,7 @@ FakeGa* Init() {
         g.NewCamera = NewCamera;
         g.SetCamera = SetCamera;
         g.RunDlssPass = RunDlssPass;
-        g.RunOverlayPass = RunOverlayPass;
+        g.RunFinalTargetPass = RunFinalTargetPass;
         g.OpenPage = OpenPage;
         g.ClosePage = ClosePage;
         g.UpdatePage = UpdatePage;

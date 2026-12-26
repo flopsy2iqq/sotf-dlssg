@@ -55,6 +55,7 @@
 #include "camera_ring.h"
 #include "fg_policy.h"
 #include "frame_constants.h"
+#include "hudless.h"
 #include "ngx_hook.h"
 
 namespace sfg {
@@ -114,10 +115,10 @@ public:
 
     FrameCapture EndFrame();
     void NoteTagged(uint32_t slot, uint64_t progressValue);
-    // Render thread, just before the game draws its interface: copies the
-    // bound back buffer into the slot of this frame's capture. Without a
-    // capture there is nothing to do.
-    void CaptureHudless(ID3D11DeviceContext* ctx);
+    // Render thread, after the render pipeline and before the interface: copies
+    // the bound back buffer into the slot of this frame's capture; a later call
+    // in the same frame replaces it. backBuffer: BoundBackBuffer (hudless.h).
+    HudlessResult CaptureHudless(ID3D11DeviceContext* ctx, const void* backBuffer, std::string* why);
     void ResetCamera();
     // The swap chain's size, which tells the main view's evaluate from others.
     void SetOutputSize(uint32_t width, uint32_t height);
@@ -150,6 +151,7 @@ private:
     bool logged_first_evaluate_ = false;
     uint32_t idle_frames_ = 0;  // frames in a row without a counted evaluate
     bool logged_first_camera_ = false;
+    bool logged_first_hudless_ = false;
     uint32_t out_width_ = 0, out_height_ = 0;  // SetOutputSize
     bool frame_is_main_ = false;  // the frame's capture has the swap chain's output size
     bool logged_mismatch_ = false;  // LogDeviceMismatch ran

@@ -32,9 +32,9 @@ struct FakeGa {
 
     // What ran.
     int dlssPasses;           // the original DLSS pass function
-    int overlayPasses;
+    int finalTargetPasses;    // the pipeline's last pass, once per camera
     int eventsRun;
-    uint32_t overlayOrder;    // eventsRun when the overlay's own drawing ran
+    int eventsUnbound;        // ... of these before the pass had bound its target
     int handles;              // live GC handles
     int clones;
     int gameSettingWrites;    // writes of the game's own DLSS setting
@@ -42,7 +42,11 @@ struct FakeGa {
     void* (*NewCamera)(const FakeGaCamera* data);
     void (*SetCamera)(void* camera, const FakeGaCamera* data);
     void (*RunDlssPass)(void* camera);
-    void (*RunOverlayPass)();
+    // The end of the render pipeline on one camera: the last pass records the
+    // binding of the camera's target, then the commands run. The caller draws
+    // the interface afterwards, as Unity does on an SDR display; HDRP's own
+    // pass for it is never run.
+    void (*RunFinalTargetPass)(void (*bindTarget)(void* user), void* user);
     void (*OpenPage)();       // a new page with a DLSS row among others
     void (*ClosePage)();      // destroys it, and everything below it
     void (*UpdatePage)();     // the page's per-frame function

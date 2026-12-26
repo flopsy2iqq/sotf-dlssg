@@ -2,8 +2,8 @@
 //
 // A window of class UnityWndClass, Unity's flip swap chain, a main thread that
 // pumps messages and runs the C# side (the fake GameAssembly.dll), and a
-// render thread that evaluates DLSS (fake_nvngx.dll), draws the interface
-// after the overlay pass and presents. The bridge is <exe dir>\dxgi.dll; the
+// render thread that evaluates DLSS (fake_nvngx.dll), runs the pipeline's last
+// pass on two cameras, draws the interface and presents. The bridge is <exe dir>\dxgi.dll; the
 // loader binds this exe's dxgi.dll import to it, as UnityPlayer.dll's.
 //
 // The bridge's log (<exe dir>\sotf-dlssg\logs\bridge.log) holds the evidence.
@@ -107,6 +107,7 @@ struct Renderer {
     ComPtr<ID3D11DeviceContext1> ctx1;
     ComPtr<IDXGISwapChain1> chain;
     ComPtr<ID3D11RenderTargetView> rtv;
+    ComPtr<ID3D11RenderTargetView> mirrorRtv;  // a second camera's texture, of the back buffer's size
     ComPtr<ID3D11Texture2D> depth, mvec;
     ComPtr<ID3D11DepthStencilView> dsv;
     ComPtr<ID3D11RenderTargetView> mvecRtv;
@@ -129,6 +130,14 @@ struct Renderer {
         if (!Check(chain->GetBuffer(0, IID_PPV_ARGS(&back)), "GetBuffer")) return false;
         if (!Check(dev->CreateRenderTargetView(back.Get(), nullptr, &rtv), "the back buffer's view")) return false;
         D3D11_TEXTURE2D_DESC td{};
+        back->GetDesc(&td);
+        td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        td.MiscFlags = 0;
+        ComPtr<ID3D11Texture2D> mirror;
+        if (!Check(dev->CreateTexture2D(&td, nullptr, &mirror), "the second camera's texture")) return false;
+        if (!Check(dev->CreateRenderTargetView(mirror.Get(), nullptr, mirrorRtv.ReleaseAndGetAddressOf()), "its view"))
+            return false;
+        td = {};
         td.Width = w + 64;
         td.Height = h + 32;
         td.MipLevels = td.ArraySize = td.SampleDesc.Count = 1;
@@ -152,7 +161,16 @@ struct Renderer {
         return create(ctx.Get(), sfg::kNgxFeatureSuperSampling, params, &feature) == sfg::kNgxSuccess;
     }
 
-    void Frame(int frame, const FakeGaCamera& cam, UINT interval, bool overlay) {
+    struct Binding {
+        ID3D11DeviceContext* ctx;
+        ID3D11RenderTargetView* target;
+        static void Bind(void* user) {
+            const Binding* b = static_cast<const Binding*>(user);
+            b->ctx->OMSetRenderTargets(1, &b->target, nullptr);
+        }
+    };
+
+    void Frame(int frame, const FakeGaCamera& cam, UINT interval) {
         const float depthFar = 0.0005f + 0.0001f * static_cast<float>(frame % 8);
         ctx->ClearDepthStencilView(dsv.Get(), D3D11_CLEAR_DEPTH, depthFar, 0);
         const float still[4] = {0.0008f, 0, 0, 0};
@@ -173,10 +191,14 @@ struct Renderer {
         const LONG x = static_cast<LONG>(static_cast<UINT>(frame * 4) % outW);
         const D3D11_RECT r{x, static_cast<LONG>(outH / 3), x + static_cast<LONG>(outW / 8), static_cast<LONG>(outH / 2)};
         ID3D11RenderTargetView* target = rtv.Get();
-        ctx->OMSetRenderTargets(1, &target, nullptr);
         ctx1->ClearView(target, sky, nullptr, 0);
         ctx1->ClearView(target, block, &r, 1);
-        if (overlay) ga->RunOverlayPass();  // the event, then the interface
+        // The pipeline's last pass of the main camera and of one that draws
+        // into a texture, in turns before and behind it; then the interface.
+        Binding screen{ctx.Get(), target}, mirror{ctx.Get(), mirrorRtv.Get()};
+        if (frame % 2) ga->RunFinalTargetPass(Binding::Bind, &mirror);
+        ga->RunFinalTargetPass(Binding::Bind, &screen);
+        if (frame % 2 == 0) ga->RunFinalTargetPass(Binding::Bind, &mirror);
         const LONG mid = static_cast<LONG>(outH / 2);
         const D3D11_RECT hud{20, mid - 20, 220, mid + 20};
         ctx1->ClearView(target, ui, &hud, 1);
@@ -353,7 +375,7 @@ int main(int argc, char** argv) {
             cam = CameraAt(i, r.w, r.h);
             ga->SetCamera(camera, &cam);
             if (!o.noCamera) ga->RunDlssPass(camera);
-            worker.Run([&] { r.Frame(i, cam, 0, true); });
+            worker.Run([&] { r.Frame(i, cam, 0); });
             if (o.fps) {
                 const ULONGLONG due = start + static_cast<ULONGLONG>(i + 1) * 1000 / static_cast<ULONGLONG>(o.fps);
                 while (GetTickCount64() < due) Sleep(1);

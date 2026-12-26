@@ -41,9 +41,10 @@ New-Item -ItemType Directory -Force $out, $data, (Join-Path $root 'build\tmp') |
 # log must / must not contain. Fg: needs DLSS-G.
 $offline = "proxy_without_fg=1`r`ntag_without_fg=1"
 $scenarios = @(
-    @{ Name = 'default'; Args = '--frames 400 --fps 120'; Ini = $offline
+    @{ Name = 'default'; Args = '--frames 700 --fps 120'; Ini = $offline
        Want = 'proxy swap chain created', 'camera: all names found', 'matched by jitter', 'first tags and constants set',
-              'captures=(\d+) camera_ok=\1 tagged=\1 .*camera_by_jitter=\1', 'hudless: [1-9]\.\d% of the sampled'
+              'captures=(\d+) camera_ok=\1 tagged=\1 .*camera_by_jitter=\1', 'hudless: [1-9]\.\d% of the sampled',
+              'interface: last pass ran (\d+) \(without commands 0\), events \1 .*, pictures [1-9]\d*, before DLSS \d+, other target [1-9]\d*, refused 0;'
        Not = ' ERROR ', 'camera by order' }
     @{ Name = 'resize'; Args = '--frames 300 --fps 120 --resize'; Ini = $offline
        Want = 'captures=(\d+) camera_ok=\1 tagged=\1 '; Not = ' ERROR ', 'ResizeBuffers failed' }

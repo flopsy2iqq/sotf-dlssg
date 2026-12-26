@@ -353,6 +353,8 @@ struct D3D12Presenter::Impl final : HudlessSink {
     HudlessCheck hudless_check;    // compares the interface-free picture with the frame
     bool hudless_off = false;      // it was wrong: not tagged any more
     bool sink_attached = false;    // SetHudlessSink(this)
+    // The game's back buffer as last presented; only compared, never used.
+    std::atomic<const void*> game_buffer{nullptr};
     std::string state_failure;  // until the next resize or toggle (spec 9)
     VramGuard vram_guard;
     bool logged_no_estimate = false;
@@ -430,7 +432,7 @@ struct D3D12Presenter::Impl final : HudlessSink {
     void ProcessNgx();
     void PollHotkey();
     void SetUserOn(bool on, const char* source);
-    void OnBeforeInterface() override;
+    HudlessResult OnBeforeInterface(std::string* why) override;
     void CheckHudless(ID3D11DeviceContext* ctx, const FrameCapture& cap, ID3D11Texture2D* source);
     void TakeSharedRequest(D3D12Presenter& self);
     void SaveChoice(unsigned choice);
@@ -798,9 +800,13 @@ void D3D12Presenter::Impl::AttachNgx() {
     ProcessNgx();
 }
 
-// Render thread, inside Unity's plugin event in front of the interface.
-void D3D12Presenter::Impl::OnBeforeInterface() {
-    if (coordinator && !hudless_off && !stalled) coordinator->CaptureHudless(ctx11.Get());
+// Render thread, inside Unity's plugin event behind the render pipeline.
+HudlessResult D3D12Presenter::Impl::OnBeforeInterface(std::string* why) {
+    if (hudless_off || stalled || !coordinator) {
+        *why = hudless_off ? "the check found the pictures wrong" : stalled ? "the D3D12 side is stalled" : "no captures";
+        return HudlessResult::Refused;
+    }
+    return coordinator->CaptureHudless(ctx11.Get(), game_buffer, why);
 }
 
 // The interface-free picture of this frame against the presented one.
@@ -1641,6 +1647,7 @@ HRESULT D3D12Presenter::Impl::Deliver(D3D12Presenter& self, ID3D11DeviceContext*
         ctx->CopyResource(shared11.Get(), source);
         timer11.End(ctx);
         CheckHudless(ctx, cap, source);
+        game_buffer = source;
     } else {
         ++stats_uncopied;
     }
@@ -2102,6 +2109,7 @@ HRESULT D3D12Presenter::Impl::ApplyResize(D3D12Presenter& self, UINT w, UINT h) 
     width = w;
     height = h;
     if (coordinator) coordinator->SetOutputSize(w, h);
+    game_buffer = nullptr;
     warned_source = false;
     LOGI("presenter resized to %ux%u", w, h);
     return S_OK;

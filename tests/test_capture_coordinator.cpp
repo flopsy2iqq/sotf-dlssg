@@ -236,7 +236,9 @@ TEST(Coordinator_AnotherViewDoesNotReplaceTheMainOne) {
 }
 
 // The picture without the interface goes into the slot of the frame's
-// capture, from the render target that is the back buffer.
+// capture, from the render target that is the back buffer. A camera that draws
+// into a texture, even one of the same size and format, is passed over and
+// keeps the picture that the frame has.
 TEST(Coordinator_CapturesTheBoundBackBufferBeforeTheInterface) {
     Rig r;
     if (!r.Create()) return;
@@ -247,18 +249,30 @@ TEST(Coordinator_CapturesTheBoundBackBufferBeforeTheInterface) {
     ComPtr<ID3D11RenderTargetView> rtv;
     REQUIRE(SUCCEEDED(r.d.device11->CreateRenderTargetView(back.Get(), nullptr, &rtv)));
     r.d.ctx11->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
-    r.coord->CaptureHudless(r.d.ctx11.Get());  // no capture yet in this frame
+    ID3D11DeviceContext* const ctx = r.d.ctx11.Get();
+    std::string why;
+    CHECK(r.coord->CaptureHudless(ctx, back.Get(), &why) == HudlessResult::NoFrame);  // no capture yet in this frame
     CHECK(!r.coord->EndFrame().hudless);
     r.coord->OnEvaluate(r.Inputs(s));
-    r.coord->CaptureHudless(r.d.ctx11.Get());
+    CHECK(r.coord->CaptureHudless(ctx, nullptr, &why) == HudlessResult::Picture);  // before the first Present
+    CHECK(r.coord->CaptureHudless(ctx, back.Get(), &why) == HudlessResult::Picture);
+    ComPtr<ID3D11Texture2D> mirror = Tex(r.d.device11.Get(), 128, 72, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET);
+    ComPtr<ID3D11RenderTargetView> mirrorRtv;
+    REQUIRE(mirror && SUCCEEDED(r.d.device11->CreateRenderTargetView(mirror.Get(), nullptr, &mirrorRtv)));
+    ctx->OMSetRenderTargets(1, mirrorRtv.GetAddressOf(), nullptr);
+    CHECK(r.coord->CaptureHudless(ctx, back.Get(), &why) == HudlessResult::OtherTarget);
+    CHECK(why.find("128x72 format 28") != std::string::npos);
     FrameCapture f = r.coord->EndFrame();
     CHECK(f.hudless);
     REQUIRE(r.slots->Hudless12(f.slot) != nullptr);
     CHECK_EQ(r.slots->Hudless12(f.slot)->GetDesc().Width, 128ull);
-    // Another render target: nothing is copied, and the frame says so.
-    r.d.ctx11->OMSetRenderTargets(0, nullptr, nullptr);
+    // Only the texture's camera in a frame, then no target at all.
     r.coord->OnEvaluate(r.Inputs(s));
-    r.coord->CaptureHudless(r.d.ctx11.Get());
+    CHECK(r.coord->CaptureHudless(ctx, back.Get(), &why) == HudlessResult::OtherTarget);
+    CHECK(!r.coord->EndFrame().hudless);
+    ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    r.coord->OnEvaluate(r.Inputs(s));
+    CHECK(r.coord->CaptureHudless(ctx, back.Get(), &why) == HudlessResult::Refused);
     CHECK(!r.coord->EndFrame().hudless);
 }
 

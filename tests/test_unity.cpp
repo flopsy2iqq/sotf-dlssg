@@ -94,7 +94,7 @@ struct Game {
         ga->hide = ga->retype = nullptr;
         ga->cursorVisible = ga->labelFights = ga->throwInClone = ga->localized = false;
         ga->timeScale = 1;
-        ga->dlssPasses = ga->overlayPasses = ga->eventsRun = ga->clones = ga->gameSettingWrites = 0;
+        ga->dlssPasses = ga->finalTargetPasses = ga->eventsRun = ga->eventsUnbound = ga->clones = ga->gameSettingWrites = 0;
         CameraRing::Get().Clear();
         FgShared::Get().Update([](FgStatus& s) { s = FgStatus(); });
         unsigned choice = 0;
@@ -112,7 +112,12 @@ struct Game {
 
 struct CountingSink : HudlessSink {
     int events = 0;
-    void OnBeforeInterface() override { ++events; }
+    HudlessResult result = HudlessResult::Picture;
+    HudlessResult OnBeforeInterface(std::string* why) override {
+        ++events;
+        *why = "a reason";
+        return result;
+    }
 };
 
 }  // namespace
@@ -297,20 +302,41 @@ TEST(Unity_AMissingOrChangedNameLeavesTheGameUnpatched) {
     }
 }
 
-// ---------------------------------------------------------------- the interface pass
+// ---------------------------------------------------------------- the end of the pipeline
 
-TEST(Unity_TheHudlessEventRunsBeforeTheInterface) {
+// One event per camera, behind the pass's own commands; the interface comes
+// after the pipeline. The counts say where a missing picture got lost.
+TEST(Unity_TheHudlessEventRunsWhenTheTargetIsBound) {
     Game game;
     REQUIRE(game.Attempt());
     CountingSink sink;
     SetHudlessSink(&sink);
-    game.ga->RunOverlayPass();
-    CHECK_EQ(game.ga->overlayPasses, 1);
+    TakeHudlessCounts();
+    game.ga->RunFinalTargetPass(nullptr, nullptr);
+    CHECK_EQ(game.ga->finalTargetPasses, 1);
     CHECK_EQ(sink.events, 1);
-    CHECK_EQ(game.ga->overlayOrder, 1u);  // the event had run when the interface was drawn
+    CHECK_EQ(game.ga->eventsRun, 1);
+    CHECK_EQ(game.ga->eventsUnbound, 0);
+    for (const HudlessResult r : {HudlessResult::OtherTarget, HudlessResult::NoFrame, HudlessResult::Refused}) {
+        sink.result = r;
+        game.ga->RunFinalTargetPass(nullptr, nullptr);
+    }
     SetHudlessSink(nullptr);
-    game.ga->RunOverlayPass();
-    CHECK_EQ(sink.events, 1);
+    game.ga->RunFinalTargetPass(nullptr, nullptr);
+    CHECK_EQ(sink.events, 4);
+    HudlessCounts c = TakeHudlessCounts();
+    CHECK_EQ(c.passes, 5ull);
+    CHECK_EQ(c.noCommand, 0ull);
+    CHECK_EQ(c.events, 5ull);
+    CHECK_EQ(c.noSink, 1ull);
+    CHECK_EQ(c.pictures, 1ull);
+    CHECK_EQ(c.otherTarget, 1ull);
+    CHECK_EQ(c.noFrame, 1ull);
+    CHECK_EQ(c.refused, 1ull);
+    CHECK_EQ(c.why, std::string("a reason"));
+    c = TakeHudlessCounts();
+    CHECK_EQ(c.passes + c.events, 0ull);
+    CHECK(c.why.empty());
 }
 
 TEST(Unity_HudlessOffOrMissingLeavesTheCameraWorking) {
@@ -318,15 +344,15 @@ TEST(Unity_HudlessOffOrMissingLeavesTheCameraWorking) {
         Game game;
         game.config.hudless = false;
         REQUIRE(game.Attempt());
-        game.ga->RunOverlayPass();
+        game.ga->RunFinalTargetPass(nullptr, nullptr);
         CHECK_EQ(game.ga->eventsRun, 0);
         CHECK_EQ(CameraSourceProblem(), std::string("the camera hook has not run yet"));
     }
     Game game;
     game.ga->hide = "UnityEngine.Rendering.CommandBuffer::IssuePluginEventAndDataInternal";
     REQUIRE(game.Attempt());
-    game.ga->RunOverlayPass();
-    CHECK_EQ(game.ga->overlayPasses, 1);
+    game.ga->RunFinalTargetPass(nullptr, nullptr);
+    CHECK_EQ(game.ga->finalTargetPasses, 1);
     CHECK_EQ(game.ga->eventsRun, 0);
     CHECK_EQ(CameraSourceProblem(), std::string("the camera hook has not run yet"));
 }

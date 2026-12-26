@@ -384,17 +384,23 @@ void CaptureCoordinator::NoteTagged(uint32_t slot, uint64_t progressValue) {
     if (slot < CaptureSlots::kSlots && progressValue > last_use_[slot]) last_use_[slot] = progressValue;
 }
 
-void CaptureCoordinator::CaptureHudless(ID3D11DeviceContext* ctx) {
+HudlessResult CaptureCoordinator::CaptureHudless(ID3D11DeviceContext* ctx, const void* backBuffer, std::string* why) {
     std::lock_guard<std::mutex> lock(mu_);
-    if (!frame_.captured || !ctx || !deps_.slots) return;
-    std::string err;
-    const ComPtr<ID3D11Texture2D> source = BoundBackBuffer(ctx, out_width_, out_height_, &err);
-    if (source && deps_.slots->CopyHudless(ctx, frame_.slot, source.Get(), &err)) {
+    if (!frame_.captured || !ctx || !deps_.slots) return HudlessResult::NoFrame;
+    bool other = false;
+    const ComPtr<ID3D11Texture2D> source = BoundBackBuffer(ctx, out_width_, out_height_, backBuffer, &other, why);
+    if (other) return HudlessResult::OtherTarget;
+    if (source && deps_.slots->CopyHudless(ctx, frame_.slot, source.Get(), why)) {
         frame_.hudless = true;
-        return;
+        if (!logged_first_hudless_) {
+            logged_first_hudless_ = true;
+            LOGI("hudless: first picture without the interface, %ux%u", out_width_, out_height_);
+        }
+        return HudlessResult::Picture;
     }
-    if (hudless_throttle_.ShouldLog(err, GetTickCount64()))
-        LOGW("hudless: no picture without the interface: %s (logged at most every 10 s)", err.c_str());
+    if (hudless_throttle_.ShouldLog(*why, GetTickCount64()))
+        LOGW("hudless: no picture without the interface: %s (logged at most every 10 s)", why->c_str());
+    return HudlessResult::Refused;
 }
 
 void CaptureCoordinator::ResetCamera() {

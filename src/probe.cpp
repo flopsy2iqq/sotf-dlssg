@@ -6,6 +6,7 @@
 
 #include "camera_record.h"
 #include "diag_util.h"
+#include "hudless.h"
 #include "log.h"
 
 namespace sfg {
@@ -182,12 +183,24 @@ void Probe::OnPresent(uint32_t evaluates, CameraMatch match, uint32_t cameraFlag
     if (now < summary_at_) return;
     // Every 5 s at first, then every 30 s.
     summary_at_ = now + (++summaries_ < 12 ? 5000 : 30000);
+    const HudlessCounts h = TakeHudlessCounts();
     Line("presents %llu: no evaluate %llu, several %llu; camera by jitter %llu, oldest %llu, none %llu; picture "
          "without the interface %llu",
          static_cast<unsigned long long>(presents_), static_cast<unsigned long long>(no_evaluate_),
          static_cast<unsigned long long>(several_evaluates_), static_cast<unsigned long long>(by_jitter_),
          static_cast<unsigned long long>(oldest_), static_cast<unsigned long long>(no_camera_),
          static_cast<unsigned long long>(hudless_));
+    // The way of the picture without the interface, so that a log without one
+    // says where it ends.
+    std::string way = Format("interface: last pass ran %llu (without commands %llu), events %llu (no presenter "
+                                   "%llu), pictures %llu, before DLSS %llu, other target %llu, refused %llu",
+                                   static_cast<unsigned long long>(h.passes), static_cast<unsigned long long>(h.noCommand),
+                                   static_cast<unsigned long long>(h.events), static_cast<unsigned long long>(h.noSink),
+                                   static_cast<unsigned long long>(h.pictures), static_cast<unsigned long long>(h.noFrame),
+                                   static_cast<unsigned long long>(h.otherTarget),
+                                   static_cast<unsigned long long>(h.refused));
+    if (!h.why.empty()) way += "; last: " + h.why;
+    Line("%s", way.c_str());
     presents_ = no_evaluate_ = several_evaluates_ = by_jitter_ = oldest_ = no_camera_ = hudless_ = 0;
 }
 

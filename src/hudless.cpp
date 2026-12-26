@@ -1,9 +1,9 @@
 #include "hudless.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cstdlib>
 #include <mutex>
+#include <utility>
 
 #include "il2cpp_api.h"
 #include "inline_hook.h"
@@ -20,33 +20,60 @@ constexpr int kEventId = 0x5346;  // only for a debugger; Unity passes it throug
 using UnityEventAndData = void (*)(int eventId, void* data);
 // CommandBuffer.IssuePluginEventAndDataInternal(IntPtr callback, int eventID, IntPtr data)
 using IssueEventFn = void (*)(void* commandBuffer, void* callback, int eventId, void* data);
-// this, RenderScreenSpaceOverlayData, RenderGraphContext, MethodInfo.
-using OverlayPassFn = void (*)(void*, void*, void*, const void*);
+// this, SetFinalTargetPassData, RenderGraphContext, MethodInfo.
+using FinalTargetPassFn = void (*)(void*, void*, void*, const void*);
 
 std::mutex g_sink_mu;
 HudlessSink* g_sink = nullptr;
-std::atomic<uint64_t> g_events{0};
+std::mutex g_counts_mu;
+HudlessCounts g_counts;
 InlineHook* g_hook = nullptr;
 bool g_installed = false;
 IssueEventFn g_issue = nullptr;
 int g_context_cmd = -1;  // RenderGraphContext.cmd
 
 void OnPluginEvent(int, void*) {
-    ++g_events;
     try {
-        std::lock_guard<std::mutex> lock(g_sink_mu);
-        if (g_sink) g_sink->OnBeforeInterface();
+        std::string why;
+        bool sink = false;
+        HudlessResult result = HudlessResult::Refused;
+        {
+            std::lock_guard<std::mutex> lock(g_sink_mu);
+            sink = g_sink != nullptr;
+            if (sink) result = g_sink->OnBeforeInterface(&why);
+        }
+        std::lock_guard<std::mutex> lock(g_counts_mu);
+        ++g_counts.events;
+        if (!sink) {
+            ++g_counts.noSink;
+            return;
+        }
+        switch (result) {
+            case HudlessResult::Picture: ++g_counts.pictures; return;
+            case HudlessResult::NoFrame: ++g_counts.noFrame; return;
+            case HudlessResult::OtherTarget: ++g_counts.otherTarget; break;
+            case HudlessResult::Refused: ++g_counts.refused; break;
+        }
+        g_counts.why = why;
     } catch (...) {
     }
 }
 
-void DetourOverlayPass(void* self, void* data, void* context, const void* method) {
+void CountPass(bool command) {
+    std::lock_guard<std::mutex> lock(g_counts_mu);
+    ++g_counts.passes;
+    if (!command) ++g_counts.noCommand;
+}
+
+void DetourFinalTargetPass(void* self, void* data, void* context, const void* method) {
+    reinterpret_cast<FinalTargetPassFn>(g_hook->Original())(self, data, context, method);
     void* cmd = nullptr;
-    if (g_issue && SafeReadAt(context, g_context_cmd, &cmd) && cmd) {
+    const bool command = g_issue && SafeReadAt(context, g_context_cmd, &cmd) && cmd;
+    CountPass(command);
+    if (command) {
         const UnityEventAndData callback = &OnPluginEvent;
         g_issue(cmd, reinterpret_cast<void*>(callback), kEventId, nullptr);
     }
-    reinterpret_cast<OverlayPassFn>(g_hook->Original())(self, data, context, method);
 }
 
 DXGI_FORMAT Family(DXGI_FORMAT f) {
@@ -72,9 +99,9 @@ bool InstallHudlessEvent(std::string* error) {
     Il2CppClass* lambdas = api.FindClass("UnityEngine.Rendering.HighDefinition", "HDRenderPipeline", "<>c", error);
     if (!lambdas) return false;
     MethodSpec pass;
-    pass.name = "<RenderScreenSpaceOverlayUI>b__";  // the compiler numbers it
+    pass.name = "<SetFinalTarget>b__";  // the compiler numbers it
     pass.prefix = true;
-    pass.params = {"UnityEngine.Rendering.HighDefinition.HDRenderPipeline.RenderScreenSpaceOverlayData",
+    pass.params = {"UnityEngine.Rendering.HighDefinition.HDRenderPipeline.SetFinalTargetPassData",
                    "UnityEngine.Experimental.Rendering.RenderGraphModule.RenderGraphContext"};
     const Il2CppMethod* m = api.FindMethod(lambdas, pass, error);
     void* target = m ? api.MethodCode(m, error) : nullptr;
@@ -90,9 +117,9 @@ bool InstallHudlessEvent(std::string* error) {
         return false;
     }
     if (!g_hook) g_hook = new InlineHook();  // never destroyed, like the camera hook
-    g_installed = g_hook->Install(target, reinterpret_cast<void*>(&DetourOverlayPass), error);
+    g_installed = g_hook->Install(target, reinterpret_cast<void*>(&DetourFinalTargetPass), error);
     if (g_installed)
-        LOGI("hudless: the overlay interface pass is hooked at GameAssembly.dll+0x%llX",
+        LOGI("hudless: the pipeline's last pass (SetFinalTarget) is hooked at GameAssembly.dll+0x%llX",
              static_cast<unsigned long long>(static_cast<uint8_t*>(target) - reinterpret_cast<uint8_t*>(api.Module())));
     return g_installed;
 }
@@ -108,27 +135,36 @@ void SetHudlessSink(HudlessSink* sink) {
     g_sink = sink;
 }
 
-uint64_t HudlessEvents() { return g_events.load(); }
+HudlessCounts TakeHudlessCounts() {
+    std::lock_guard<std::mutex> lock(g_counts_mu);
+    HudlessCounts taken;
+    std::swap(taken, g_counts);
+    return taken;
+}
 
-ComPtr<ID3D11Texture2D> BoundBackBuffer(ID3D11DeviceContext* ctx, uint32_t width, uint32_t height, std::string* why) {
+ComPtr<ID3D11Texture2D> BoundBackBuffer(ID3D11DeviceContext* ctx, uint32_t width, uint32_t height, const void* backBuffer,
+                                       bool* other, std::string* why) {
+    *other = false;
     const auto refuse = [&](const std::string& text) {
         if (why) *why = text;
         return ComPtr<ID3D11Texture2D>();
     };
     ComPtr<ID3D11RenderTargetView> rtv;
     ctx->OMGetRenderTargets(1, &rtv, nullptr);
-    if (!rtv) return refuse("no render target is bound before the interface");
+    if (!rtv) return refuse("no render target is bound after the pipeline's last pass");
     ComPtr<ID3D11Resource> resource;
     rtv->GetResource(&resource);
     ComPtr<ID3D11Texture2D> tex;
+    *other = true;
     if (!resource || FAILED(resource.As(&tex))) return refuse("the render target is not a texture");
     D3D11_TEXTURE2D_DESC d{};
     tex->GetDesc(&d);
-    if (d.Width != width || d.Height != height || d.SampleDesc.Count != 1 || d.ArraySize != 1 ||
+    if ((backBuffer && tex.Get() != backBuffer) || d.Width != width || d.Height != height || d.SampleDesc.Count != 1 || d.ArraySize != 1 ||
         Family(d.Format) == DXGI_FORMAT_UNKNOWN)
-        return refuse("the render target before the interface is " + std::to_string(d.Width) + "x" +
+        return refuse("the render target is a texture of " + std::to_string(d.Width) + "x" +
                       std::to_string(d.Height) + " format " + std::to_string(static_cast<int>(d.Format)) + " with " +
                       std::to_string(d.SampleDesc.Count) + " samples, not the back buffer");
+    *other = false;
     return tex;
 }
 

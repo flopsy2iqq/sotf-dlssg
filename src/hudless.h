@@ -1,12 +1,17 @@
 #pragma once
 // The picture without the interface, for DLSS-G (kBufferTypeHUDLessColor).
 //
-// HDRP 14 draws the overlay interface itself, in the last pass of the main
-// camera ("Screen Space Overlay UI"), into the back buffer that already has
-// the finished picture. The bridge hooks that pass on Unity's main thread and
-// records a plugin event into its command buffer, in front of the interface.
-// Unity calls the event back on its render thread at exactly that point, and
-// the presenter copies the bound back buffer.
+// The game's interface is made of overlay canvases, and Unity draws those into
+// the back buffer after the render pipeline is done. (HDRP has a pass of its
+// own for them, "Screen Space Overlay UI", but HDRenderPipeline.Render turns
+// it on only for HDR displays: rendersUIOverlay = HDROutputIsActive().) The
+// pipeline's last pass on every camera, "Set Final Target", binds the camera's
+// target, which has the finished picture by then. The bridge hooks that pass on
+// Unity's main thread and records a plugin event into its command buffer,
+// behind the binding. Unity calls the event back on its render thread at that
+// point, and the presenter copies the bound target when it is the back buffer;
+// a camera that draws into a texture is passed over. With several cameras on
+// the back buffer the last one counts.
 //
 // The copy is checked against the presented frame now and then (HudlessCheck):
 // when most of the picture differs, it is not the frame without its interface,
@@ -20,11 +25,29 @@
 
 namespace sfg {
 
+enum class HudlessResult {
+    Picture,      // copied
+    NoFrame,      // no DLSS evaluate in this frame yet: nothing to pair it with
+    OtherTarget,  // the camera draws into a texture, not into the back buffer
+    Refused,      // a problem, or the check found the pictures wrong
+};
+
+// What happened since the last TakeHudlessCounts, for the probe's summary.
+struct HudlessCounts {
+    uint64_t passes = 0;     // runs of the hooked pass
+    uint64_t noCommand = 0;  // ... of these without a command buffer to record into
+    uint64_t events = 0;     // plugin events that arrived on the render thread
+    uint64_t noSink = 0;     // ... of these while no presenter was there
+    uint64_t pictures = 0, noFrame = 0, otherTarget = 0, refused = 0;  // HudlessResult
+    std::string why;         // the last OtherTarget's or Refused's text
+};
+
 // Unity's render thread, inside the plugin event.
 class HudlessSink {
 public:
     virtual ~HudlessSink() = default;
-    virtual void OnBeforeInterface() = 0;
+    // *why: for OtherTarget and Refused.
+    virtual HudlessResult OnBeforeInterface(std::string* why) = 0;
 };
 
 // Main thread, after Il2CppApi::Bind with the runtime ready. False with *error
@@ -34,13 +57,14 @@ void RemoveHudlessEvent();  // tests
 // The presenter, on creation and before it goes away (nullptr waits for a
 // running event).
 void SetHudlessSink(HudlessSink* sink);
-uint64_t HudlessEvents();  // plugin events that arrived
+HudlessCounts TakeHudlessCounts();  // and start again from zero
 
 // The back buffer Unity draws into: the texture bound as render target 0 when
-// it has the swap chain's size and an 8-bit RGBA or BGRA format, is not
-// multisampled and is not an array.
+// it is backBuffer (compared, never used; nullptr while it is not known), has
+// the swap chain's size and an 8-bit RGBA or BGRA format, is not multisampled
+// and is not an array. *other: a target is bound, but it is not the back buffer.
 Microsoft::WRL::ComPtr<ID3D11Texture2D> BoundBackBuffer(ID3D11DeviceContext* ctx, uint32_t width, uint32_t height,
-                                                        std::string* why);
+                                                        const void* backBuffer, bool* other, std::string* why);
 
 // Compares three rows of the copy with the same rows of the presented frame.
 // D3D11 immediate context only; never waits for the GPU.
