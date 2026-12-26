@@ -6,7 +6,7 @@ section of a version as its GitHub release notes.
 
 ## [0.1.0] - Unreleased
 
-The first version. Tested in the game on an RTX 3080 at 2X, 3X and 4X.
+The first version. Tested in the game on an RTX 3080 at 2X, 3X and 4X, and on a laptop with an RTX 3050 Ti at 2X and 4X.
 
 ### Added
 

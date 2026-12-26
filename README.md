@@ -12,7 +12,7 @@ NVIDIA DLSS Frame Generation (DLSS-G 2X, 3X and 4X) for **Sons Of The Forest**.
 
 <!-- STATUS BLOCK: replace everything up to "END OF STATUS BLOCK" when the mod has been tested in the game. -->
 > [!WARNING]
-> **In testing, no release yet.** It runs in the game on an RTX 3080: at 3X, 76 real frames per second became 228 (1920x1080, DLSS Quality, first test on 2026-12-26). RTX 20, 40, 50 and laptops have not been tested in this game.
+> **In testing, no release yet.** It runs in the game on two PCs, at 1920x1080 (2026-12-26). RTX 3080, DLSS Quality: at 3X, 76 real frames per second became 228. Acer Nitro 5 laptop with an RTX 3050 Ti (4 GB), DLSS Performance: at 4X, about 32 real frames became 130, and at 2X about 31 became 62. RTX 20, 40 and 50 have not been tested in this game.
 <!-- END OF STATUS BLOCK -->
 
 Sons Of The Forest has DLSS upscaling, but no frame generation. The game draws with DirectX 11, and DLSS Frame Generation only runs on DirectX 12 and Vulkan. sotf-dlssg connects the two:
@@ -80,6 +80,7 @@ Only the player who wants more frames installs it. sotf-dlssg changes the pictur
 
 - Frame generation needs the game's DLSS. With FSR or without upscaling there are no motion vectors to work with.
 - It makes motion smoother, not the game faster: controls respond at the speed of the real frames. It feels best when the game already reaches about 40 to 60 fps by itself.
+- Generating frames costs the graphics card time, and a weak card feels it. On the RTX 3050 Ti laptop the real frame rate fell from about 50 to 60 down to about 30, so 2X gained little there and 4X much more. On the RTX 3080 it fell by about a tenth at most.
 - It needs video memory. When too little is free, it waits, and the log says so.
 - Exclusive fullscreen, HDR output and VR mods are not supported. In the game's display settings choose **Fullscreen**: in this game that is a borderless window over the whole screen. A **Windowed** game has a frame.
 - ReShade as `dxgi.dll` cannot stay next to it, see [Troubleshooting](#troubleshooting).
