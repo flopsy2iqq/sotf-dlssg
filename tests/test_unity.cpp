@@ -11,6 +11,7 @@
 
 #include "camera_math.h"
 #include "camera_ring.h"
+#include "child_process.h"
 #include "fake_gameassembly/fake_gameassembly.h"
 #include "fg_shared.h"
 #include "game_menu.h"
@@ -446,8 +447,14 @@ TEST(Unity_AFailingRowGivesUpWithoutASecondDlssRow) {
 
 // ---------------------------------------------------------------- the moment
 
-// The hooks are written on the window's thread, from its message loop.
+// The hooks are written on the window's thread, from its message loop. In a
+// process of its own: the built bridge DLL, which other tests load, waits for
+// a GameAssembly.dll and a message loop too and would patch the fake first.
 TEST(Unity_TheHostInstallsFromTheMessageLoop) {
+    CHECK_EQ(sfg_test::RunChildTest("Child_Unity_TheHost", 30000), 0);
+}
+
+TEST(Child_Unity_TheHost) {
     Game game;
     const HWND hwnd = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 16, 16, nullptr, nullptr, nullptr, nullptr);
     REQUIRE(hwnd != nullptr);
@@ -465,7 +472,6 @@ TEST(Unity_TheHostInstallsFromTheMessageLoop) {
     }
     CHECK(!early);
     CHECK(UnityHostDone());
-    if (CameraSourceProblem() != "the camera hook has not run yet") std::printf("  %s\n", CameraSourceProblem().c_str());
     CHECK_EQ(CameraSourceProblem(), std::string("the camera hook has not run yet"));
     Sleep(400);  // the host's thread ends before the fake is reset
     DestroyWindow(hwnd);
