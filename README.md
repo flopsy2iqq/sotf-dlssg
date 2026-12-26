@@ -36,7 +36,7 @@ Laptop cards count too. The installer finds out which card you have and gets the
 
 ## Requirements
 
-- **Sons Of The Forest** from Steam, with **DLSS turned on** in its graphics settings. Any quality mode will do; frame generation takes its depth and motion vectors from it.
+- **Sons Of The Forest** from Steam, with **Dynamic Resolution** set to **DLSS** in its graphics settings. Any quality mode will do; frame generation takes its depth and motion vectors from it.
 - **Windows 10 version 2004 or newer, or Windows 11**, with hardware-accelerated GPU scheduling on: Settings > System > Display > Graphics > Change default graphics settings.
 - **A current NVIDIA driver.** RTX 20 and RTX 30 need R580 or newer.
 - **Internet on the first install.** The installer downloads NVIDIA Streamline (276 MB), on RTX 20 and 30 also dlssg_for_sm86 (about 30 MB), and on RTX 40 also MFG-Unlocker (about 3 MB), each from its author, and checks their hashes. They are not part of this project's download.
@@ -46,7 +46,7 @@ Laptop cards count too. The installer finds out which card you have and gets the
 1. Close the game.
 2. Download `sotf-dlssg-<version>.zip` from the [latest release](https://github.com/flopsy2iqq/sotf-dlssg/releases/latest) and unpack it (right-click, **Extract All**).
 3. Double-click **`install.bat`** and confirm the game folder in the window that opens.
-4. Start the game, turn **DLSS** on in the graphics settings, and play.
+4. Start the game, set **Dynamic Resolution** to **DLSS** in the graphics settings, click **Apply**, and play.
 
 Step by step, with every question the installer asks: **[docs/INSTALL.md](docs/INSTALL.md)**.
 
@@ -67,7 +67,7 @@ Only the player who wants more frames installs it. sotf-dlssg changes the pictur
 
 ## Troubleshooting
 
-- **Frame generation does not start:** look at the text next to the **Frame Generation** row, which says why it is off. Most often DLSS is off, or hardware-accelerated GPU scheduling is.
+- **Frame generation does not start:** look at the text next to the **Frame Generation** row, which says why it is off. Most often the game does not use DLSS, or hardware-accelerated GPU scheduling is off. The game turns DLSS on in the row **Dynamic Resolution**; the row **DLSS** only chooses the quality mode. A change counts after **Apply**.
 - **`install.bat` says that another program's `dxgi.dll` is in the game folder:** that is usually ReShade. sotf-dlssg needs that file name and never replaces a file it did not install. The message says what you can do.
 - **RTX 40 and 50, NVIDIA Smooth Motion:** the driver's own frame generation cannot run together with DLSS-G. Run `install.bat` again and answer yes when it offers to turn Smooth Motion off for this game. The uninstaller restores the setting.
 - **A download fails:** the installer names the address and the file. Download it in a web browser, put it next to `install.bat` and run `install.bat` again.

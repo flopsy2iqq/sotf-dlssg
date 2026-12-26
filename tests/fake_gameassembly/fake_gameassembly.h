@@ -29,6 +29,7 @@ struct FakeGa {
     bool labelFights;         // a localisation component writes the DLSS row's name back
     bool throwInClone;        // Object.Instantiate throws
     bool localized;           // OpenPage: the dropdowns carry a component that translates their options
+    bool upscalerOff;         // OpenPage: Dynamic Resolution is Off, so the game's DLSS row is greyed out
 
     // What ran.
     int dlssPasses;           // the original DLSS pass function
@@ -55,6 +56,7 @@ struct FakeGa {
     int (*RowValue)(int row);
     const char* (*RowCaption)(int row);  // the chosen option as the player reads it
     bool (*RowActive)(int row);
+    bool (*RowInteractable)(int row);    // false: greyed out, takes no input
     void (*Choose)(int row, int value);  // the player picks an option
 };
 

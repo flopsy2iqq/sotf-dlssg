@@ -574,7 +574,7 @@ try {
     if ($code -eq 0) {
         Invoke-SmoothMotionStep $game $adapters
         Say 'installed. The unpacked folder and the zip can be deleted now.'
-        Say "In the game, turn DLSS on in the graphics settings: frame generation needs it."
+        Say "In the game, set Dynamic Resolution to DLSS in the graphics settings and click Apply: frame generation needs it."
         Say "If something goes wrong: $(Get-InstalledTool $game 'collect-logs.bat') makes a zip for a report, and $(Get-InstalledTool $game 'uninstall.bat') removes everything."
     } else {
         Say 'nothing was installed (see above).'

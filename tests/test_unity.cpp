@@ -92,7 +92,7 @@ struct Game {
         ResetUnityHostForTest();
         ga->attached = true;
         ga->hide = ga->retype = nullptr;
-        ga->cursorVisible = ga->labelFights = ga->throwInClone = ga->localized = false;
+        ga->cursorVisible = ga->labelFights = ga->throwInClone = ga->localized = ga->upscalerOff = false;
         ga->timeScale = 1;
         ga->dlssPasses = ga->overlayPasses = ga->eventsRun = ga->clones = ga->gameSettingWrites = 0;
         CameraRing::Get().Clear();
@@ -453,6 +453,20 @@ TEST(Unity_OptionsRenamedByTheGameAreWrittenBackInTheNextFrame) {
     unsigned choice = 9;
     bool save = false;
     CHECK(!FgShared::Get().TakeRequest(&choice, &save));  // writing them back is no choice
+}
+
+// The first laptop test: the page was opened with Dynamic Resolution Off, and
+// the copy of the greyed-out DLSS row stayed grey after DLSS was chosen.
+TEST(Unity_TheRowTakesInputWhileTheGamesDlssRowIsGreyedOut) {
+    Game game;
+    REQUIRE(game.Attempt());
+    Status(true, 2, 2);
+    game.ga->upscalerOff = true;
+    game.ga->OpenPage();
+    game.ga->UpdatePage();
+    REQUIRE(game.ga->RowCount() == 4);
+    CHECK(game.ga->RowInteractable(2));
+    CHECK(!game.ga->RowInteractable(1));  // the game's own row is left as it was
 }
 
 TEST(Unity_AFailingRowGivesUpWithoutASecondDlssRow) {

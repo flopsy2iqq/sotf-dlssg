@@ -146,6 +146,19 @@ TEST(GameMenu_TheLabelSaysWhatRunsOrWhyNot) {
     CHECK(text.find("...</size>") != std::string::npos);
 }
 
+// The game's upscaler is chosen in its row "Dynamic Resolution" (Off, DLSS,
+// FSR ...); its row "Dlss" only holds the quality mode and keeps it while DLSS
+// is off. The hint has to name the row, and to fit into the label.
+TEST(MenuLabel_WithoutDlssNamesTheGamesRowInFull) {
+    FgStatus s;
+    s.availability = FgAvailability::Available;
+    s.fgUserOn = true;
+    s.reason = kNoEvaluateReason;
+    const std::string text = MenuLabel(s);
+    CHECK(text.find("set Dynamic Resolution to DLSS and press Apply") != std::string::npos);
+    CHECK(text.find("...</size>") == std::string::npos);
+}
+
 TEST(PauseRules_AMenuPausesAtOnceAndResumesAfterTenClearFrames) {
     PauseRules p;
     CHECK(p.Update(0, false).empty());

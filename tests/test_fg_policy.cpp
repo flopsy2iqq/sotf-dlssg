@@ -51,7 +51,7 @@ TEST(FgGate_EachConditionTurnsItOffWithItsReason) {
         // Review finding F6: DLSS-G off while the game window is minimized.
         {"minimized", [](FgGateInputs* in) { in->windowMinimized = true; }, "game window minimized", true},
         {"aspect", [](FgGateInputs* in) { in->aspectRefusal = "aspect: x"; }, "aspect: x", false},
-        {"no evaluate", [](FgGateInputs* in) { in->captured = false; }, "turn on DLSS in the game's graphics settings", true},
+        {"no evaluate", [](FgGateInputs* in) { in->captured = false; }, "set Dynamic Resolution to DLSS and press Apply", true},
         {"no capture",
          [](FgGateInputs* in) {
              in->captured = false;

@@ -60,6 +60,8 @@ struct Names {
     const Il2CppMethod* list_add = nullptr;
     Il2CppClass* list = nullptr;                  // List<string>
     Il2CppClass* page = nullptr;
+    // Optional: without it the copy of a greyed-out DLSS row stays grey.
+    const Il2CppMethod* set_interactable = nullptr;  // Selectable.set_interactable(bool)
     // Optional: without them UpdateCaption still puts the words right.
     const Il2CppMethod* destroy = nullptr;        // Object.DestroyImmediate(Object)
     std::vector<Il2CppClass*> localizers;
@@ -222,6 +224,11 @@ bool CreateRow(Il2CppObject* page, std::string* err) {
         return fail();
     }
     RemoveLocalizers(copy);
+    // The game greys its DLSS row out while Dynamic Resolution is not DLSS, and
+    // the copy is not on the game's list of rows that it enables again later.
+    std::string ignored;
+    bool yes = true;
+    if (g_names.set_interactable) api.Invoke(g_names.set_interactable, copyDropdown, {&yes}, nullptr, &ignored);
     const FgStatus status = FgShared::Get().Status();
     const std::vector<std::string> options = MenuOptions(status);
     const int shown = MenuIndex(status);
@@ -365,6 +372,12 @@ bool Resolve(void** target, std::string* error) {
         !method(text, "set_text", {"System.String"}, "System.Void", &n.text_set))
         return false;
     std::string ignored;
+    MethodSpec interactable;
+    interactable.name = "set_interactable";
+    interactable.params = {"System.Boolean"};
+    interactable.returns = "System.Void";
+    if (Il2CppClass* selectable = api.FindClass("UnityEngine.UI", "Selectable", nullptr, &ignored))
+        n.set_interactable = api.FindMethod(selectable, interactable, &ignored);
     MethodSpec destroy;
     destroy.name = "DestroyImmediate";
     destroy.params = {"UnityEngine.Object"};

@@ -39,9 +39,12 @@ struct FgGateInputs {
     std::string vramRefusal;      // non-empty: the video memory guard keeps DLSS-G off
 };
 
-// The gate's reason while the game does not call DLSS at all.
+// The gate's reason while the game does not call DLSS at all. The game picks
+// its upscaler in the row "Dynamic Resolution" (Off, DLSS, FSR ...); its row
+// "Dlss" is only the quality mode, and keeps its value while DLSS is off. A
+// change counts only after the page's button Apply.
 constexpr char kNoEvaluateReason[] =
-    "the game does not use DLSS: turn on DLSS in the game's graphics settings (not Off, FSR or dynamic resolution)";
+    "the game does not use DLSS: set Dynamic Resolution to DLSS and press Apply";
 
 struct FgGateResult {
     bool on = false;

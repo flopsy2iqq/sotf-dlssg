@@ -92,6 +92,7 @@ struct Dropdown : UnityObject {
     std::vector<std::string> options;
     int value = 0;
     bool refreshed = false;
+    bool interactable = true;
     struct Label* caption = nullptr;  // shows the chosen option
 };
 struct Label : UnityObject {
@@ -296,6 +297,7 @@ Transform* Clone(Transform* t, Transform* parent) {
             Dropdown* d = New<Dropdown>(cDropdown);
             d->options = static_cast<Dropdown*>(o)->options;
             d->value = static_cast<Dropdown*>(o)->value;
+            d->interactable = static_cast<Dropdown*>(o)->interactable;
             d->transform = c;
             d->caption = New<Label>(cLabel);
             d->caption->text = static_cast<Dropdown*>(o)->caption->text;
@@ -368,6 +370,7 @@ void OpenPage() {
                       NewRow(cDlss, "DlssOptionGui", "Dlss", {"OFF", "Quality", "Balanced"}),
                       NewRow(cOther, "BloomOptionGui", "Bloom", {"OFF", "ON"})};
     rows[1]->dropdown->value = 1;
+    rows[1]->dropdown->interactable = !g.upscalerOff;
     for (Option* o : rows) g_page->options->items->items[g_page->options->size++] = o;
 }
 void ClosePage() {
@@ -406,6 +409,7 @@ const char* RowOptions(int i) {
 }
 int RowValue(int i) { return DropdownAt(i)->value; }
 const char* RowCaption(int i) { return DropdownAt(i)->caption->text.c_str(); }
+bool RowInteractable(int i) { return DropdownAt(i)->interactable; }
 bool RowActive(int i) { return RowAt(i)->go->active; }
 void Choose(int i, int value) {
     // The game's own rows write a setting; a copied dropdown has no listener.
@@ -500,7 +504,8 @@ void Build() {
     g_cmd->cls = cCommandBuffer;
 
     // TextMesh Pro and lists.
-    cDropdown = C("TMPro", "TMP_Dropdown", cComponent);
+    Class* selectable = C("UnityEngine.UI", "Selectable", cComponent);
+    cDropdown = C("TMPro", "TMP_Dropdown", selectable);
     Class* text = C("TMPro", "TMP_Text", cComponent);
     cLabel = C("TMPro", "TextMeshProUGUI", text);
     cLocalizer = C("UnityEngine.Localization.PropertyVariants", "GameObjectLocalizer", cComponent);
@@ -589,6 +594,10 @@ void Build() {
         return kids[i];
     });
     const std::string strings = "System.Collections.Generic.List<System.String>";
+    M(selectable, "set_interactable", {"System.Boolean"}, "System.Void", [](void* s, void** a) -> Object* {
+        static_cast<Dropdown*>(s)->interactable = *static_cast<bool*>(a[0]);
+        return nullptr;
+    });
     M(cDropdown, "ClearOptions", {}, "System.Void", [](void* s, void**) -> Object* {
         static_cast<Dropdown*>(s)->options.clear();
         static_cast<Dropdown*>(s)->value = 0;
@@ -648,6 +657,7 @@ FakeGa* Init() {
         g.RowValue = RowValue;
         g.RowCaption = RowCaption;
         g.RowActive = RowActive;
+        g.RowInteractable = RowInteractable;
         g.Choose = Choose;
         Build();
     }

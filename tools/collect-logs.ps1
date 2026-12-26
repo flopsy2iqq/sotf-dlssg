@@ -28,7 +28,11 @@
   are replaced (Protect-Text in dev-common.ps1).
 
 .PARAMETER GameDir
-  The game folder. Default: found through Steam.
+  The game folder. Default, and when this is not the game's folder: found through
+  Steam.
+
+.PARAMETER SteamPath
+  Search only this Steam folder for the game (for tests).
 
 .PARAMETER OutDir
   Where the zip goes. Default: the desktop.
@@ -45,6 +49,7 @@
 #>
 param(
     [string]$GameDir,
+    [string]$SteamPath,
     [string]$OutDir,
     [string]$SettingsDir,
     [switch]$SkipSysinfo,
@@ -151,7 +156,14 @@ try {
     if (-not $SettingsDir) { $SettingsDir = [IO.Path]::Combine($env:USERPROFILE, 'AppData\LocalLow\Endnight\SonsOfTheForest') }
 
     $game = $null
-    try { $game = Resolve-GameDir $GameDir } catch { Note "game folder not found: $($_.Exception.Message)" }
+    try { $game = Resolve-GameDir $GameDir $SteamPath } catch { Note "game folder not found: $($_.Exception.Message)" }
+    if (-not $game -and $GameDir) {
+        # The launcher for the game folder was started from the unpacked package.
+        try {
+            $game = Resolve-GameDir '' $SteamPath
+            Note 'using the game folder found through Steam instead'
+        } catch { Note "game folder not found: $($_.Exception.Message)" }
+    }
     if ($game) {
         Note "game folder: $game"
         $data = Join-Path $game $script:SfgDataDirName

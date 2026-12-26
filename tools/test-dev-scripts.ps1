@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Tests the installer, the uninstaller and the log collector on fake game folders.
 
@@ -1130,10 +1130,10 @@ Crash!!!
 '@
 $settings = '{"_settings":[{"Name":"Graphics.Dlss","SettingType":3,"StringValue":"Quality"},{"Name":"Display.FullScreen","SettingType":0,"BoolValue":true},{"Name":"Graphics.Gamma","SettingType":1,"FloatValue":1.5},{"Name":"Camera.FovOffset","SettingType":1,"FloatValue":10.0},{"Name":"Graphics.Odd","SettingType":3,"StringValue":"C:\\Users\\JaneRoe"},{"Name":"Multiplayer.ServerName","SettingType":3,"StringValue":"Secret Server"},{"Name":"Multiplayer.Password","SettingType":3,"StringValue":"hunter2"},{"Name":"Audio.Device","SettingType":3,"StringValue":"JaneRoe"}]}'
 
-function Get-CollectedZip([string]$Game, [string]$SettingsDir, [string]$Name) {
+function Get-CollectedZip([string]$Game, [string]$SettingsDir, [string]$Name, [string[]]$Extra = @()) {
     $out = Join-Path $FakeRoot "collected\$Name"
     New-Item -ItemType Directory -Path $out -Force | Out-Null
-    $r = Invoke-Tool (Join-Path $tools 'collect-logs.ps1') @('-GameDir', $Game, '-SettingsDir', $SettingsDir, '-OutDir', $out, '-SkipSysinfo', '-NoPause')
+    $r = Invoke-Tool (Join-Path $tools 'collect-logs.ps1') (@('-GameDir', $Game, '-SettingsDir', $SettingsDir, '-OutDir', $out, '-SkipSysinfo', '-NoPause') + $Extra)
     $items = @(Get-ChildItem -LiteralPath $out -Force)
     Check ($r.Code -eq 0 -and $items.Count -eq 1 -and $items[0].Name -match '^sotf-dlssg-logs-\d{8}-\d{6}\.zip$') "${Name}: exactly one zip is written"
     $all = [ordered]@{}
@@ -1179,6 +1179,21 @@ Invoke-Case 'CL2: missing folders and a broken settings file still give a zip' {
     $zip = Get-CollectedZip $game $dir 'broken'
     Check ([string]$zip['collect-logs.txt'] -match 'FAILED: graphics settings:') 'a section that fails is named'
     Check (@($zip.Keys | Where-Object { [string]$zip[$_] -match 'Secret' }).Count -eq 0) 'without quoting the file'
+}
+
+# A tester started files\sotf-dlssg\collect-logs.bat of the unpacked package, which
+# passes that folder as the game's: the zip came without the mod's log.
+Invoke-Case 'CL4: started from the unpacked package it still finds the game' {
+    $s = New-FakeSteam 'collect'
+    Write-Text (Join-Path $s.Game 'sotf-dlssg\logs\bridge.log') "from the real game folder`r`n"
+    $unpacked = Join-Path $FakeRoot 'unpacked\files'
+    Write-Text (Join-Path $unpacked 'sotf-dlssg\sotf-dlssg.ini') "[general]`r`n"
+    $none = Join-Path $FakeRoot 'no such folder'
+    $zip = Get-CollectedZip $unpacked $none 'package' @('-SteamPath', $s.Steam)
+    Check ([string]$zip['sotf-dlssg/logs/bridge.log'] -match 'from the real game folder') 'the log of the game that Steam knows is in the zip'
+    Check ([string]$zip['collect-logs.txt'] -match 'has no SonsOfTheForest\.exe' -and [string]$zip['collect-logs.txt'] -match 'found through Steam') 'and the zip says so'
+    $zip = Get-CollectedZip $unpacked $none 'no-steam' @('-SteamPath', $none)
+    Check ([string]$zip['collect-logs.txt'] -match "was not found in Steam's libraries") 'without the game in Steam it still writes a zip, with the reason'
 }
 
 Invoke-Case 'CL3: collect-sysinfo.ps1 changes nothing and keeps no raw dxdiag file (static)' {

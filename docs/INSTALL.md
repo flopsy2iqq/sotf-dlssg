@@ -24,7 +24,7 @@ It takes about 5 minutes, most of it the download.
    - **RTX 40 and RTX 50 only:** the installer asks whether it may turn NVIDIA Smooth Motion off for this game. That is the driver's own frame generation, and DLSS Frame Generation cannot run together with it. Press **Enter** for yes, then click **Yes** in the Windows prompt ("sotf-dlssg driver profile helper"). Other games keep their setting, and the uninstaller restores it.
    - Wait for "installed" and press **Enter**. You can delete the unpacked folder and the zip now.
 5. **Turn on GPU scheduling**, if it is off: Windows Settings > System > Display > Graphics > Change default graphics settings > **Hardware-accelerated GPU scheduling**. Restart the PC after changing it.
-6. **Start the game**, open the graphics settings, and turn **DLSS** on (any quality mode). Below it, choose **Frame Generation**: 2X, 3X or 4X.
+6. **Start the game**, open the graphics settings, and set **Dynamic Resolution** to **DLSS** (any quality mode in the row **DLSS**). Below it, choose **Frame Generation**: 2X, 3X or 4X. Then click **Apply**.
 
 **Co-op:** only you need it. The host and the other players install nothing.
 
