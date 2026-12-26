@@ -12,7 +12,7 @@
 
 <!-- STATUS BLOCK: replace everything up to "END OF STATUS BLOCK" when the mod has been tested in the game. -->
 > [!WARNING]
-> **В разработке, в игре ещё не проверено.** Здесь описано, что sotf-dlssg должен делать. Скачать пока нечего, релиза ещё нет.
+> **Идёт тестирование, релиза ещё нет.** На RTX 3080 мод в игре работает: в режиме 3X из 76 настоящих кадров в секунду получилось 228 (1920x1080, DLSS «Качество», первый тест 26.12.2026). RTX 20, 40, 50 и ноутбуки в этой игре ещё не проверены.
 <!-- END OF STATUS BLOCK -->
 
 В Sons Of The Forest есть апскейлинг DLSS, но нет генерации кадров. Игра рисует через DirectX 11, а DLSS Frame Generation работает только в DirectX 12 и Vulkan. sotf-dlssg соединяет одно с другим:

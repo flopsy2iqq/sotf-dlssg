@@ -12,7 +12,7 @@ NVIDIA DLSS Frame Generation (DLSS-G 2X, 3X and 4X) for **Sons Of The Forest**.
 
 <!-- STATUS BLOCK: replace everything up to "END OF STATUS BLOCK" when the mod has been tested in the game. -->
 > [!WARNING]
-> **In development, not tested in the game yet.** This page describes what sotf-dlssg is built to do. There is no release to download so far.
+> **In testing, no release yet.** It runs in the game on an RTX 3080: at 3X, 76 real frames per second became 228 (1920x1080, DLSS Quality, first test on 2026-12-26). RTX 20, 40, 50 and laptops have not been tested in this game.
 <!-- END OF STATUS BLOCK -->
 
 Sons Of The Forest has DLSS upscaling, but no frame generation. The game draws with DirectX 11, and DLSS Frame Generation only runs on DirectX 12 and Vulkan. sotf-dlssg connects the two:
