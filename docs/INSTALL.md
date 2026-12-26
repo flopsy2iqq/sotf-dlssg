@@ -5,7 +5,7 @@
 It takes about 5 minutes, most of it the download.
 
 > [!WARNING]
-> In development, not tested in the game yet.
+> In testing, no release yet.
 
 ## What you need
 

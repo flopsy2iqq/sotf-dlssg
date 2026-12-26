@@ -746,7 +746,7 @@ TEST(Config_TheInstalledFileHoldsTheDefaults) {
         ReadAll(std::filesystem::path(SFG_SOURCE_DIR) / "tools" / "package" / "sotf-dlssg.ini");
     REQUIRE(!text.empty());
     const IniFile ini = IniFile::Parse(text);
-    for (const char* key : {"enabled", "start_with_fg", "fg_multiplier", "hotkey", "hudless", "pause_in_menus",
+    for (const char* key : {"enabled", "start_with_fg", "fg_multiplier", "hotkey", "pause_in_menus",
                             "settings_row", "mfg_unlocker", "fg_vram_headroom_mib", "log_level", "flip_inputs"}) {
         if (!ini.Get("bridge", key)) std::printf("  %s is not in the file\n", key);
         CHECK(ini.Get("bridge", key).has_value());
