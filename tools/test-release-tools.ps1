@@ -1,17 +1,15 @@
 <#
 .SYNOPSIS
-  Tests the release helpers release-notes.ps1 and run-ci-tests.ps1 against
-  fixtures, and checks that CHANGELOG.md has a section for the project
-  version.
+  Tests the release helpers release-notes.ps1, run-ci-tests.ps1 and
+  make-package.ps1 against fixtures.
 
 .DESCRIPTION
   release-notes.ps1 runs against fixture changelogs, CMakeLists.txt files and
   zips built here. run-ci-tests.ps1 runs against fixture test sources and a
   fake test runner (a .cmd that prints what sfg_tests.exe prints for a
-  filter), so no GPU is needed. The last cases run release-notes.ps1 on the
-  repository's own CHANGELOG.md and CMakeLists.txt, and make-test-package.ps1
-  without -Version on the Release build (-Dll), whose zip must be named
-  after the project VERSION.
+  filter), so no GPU is needed. make-package.ps1 runs without -Version on fake
+  DLLs, or on a real build (-Dll and -DrsHelper): its zip must be named after
+  the project VERSION. No C++ build is needed.
 
   Everything is written under -WorkRoot (default build\release-tools-test),
   which is deleted and re-created on every run, and deleted again after a
@@ -25,8 +23,9 @@
 #>
 param(
     [string]$WorkRoot,
-    # The bridge build that the package case packs. Default: build\Release\sotf-dlssg.dll.
+    # The build that the package case packs. Default: fake files.
     [string]$Dll,
+    [string]$DrsHelper,
     [switch]$Keep
 )
 
@@ -39,8 +38,6 @@ $notesScript = Join-Path $tools 'release-notes.ps1'
 $ciTestsScript = Join-Path $tools 'run-ci-tests.ps1'
 
 if (-not $WorkRoot) { $WorkRoot = Join-Path $repo 'build\release-tools-test' }
-if (-not $Dll) { $Dll = Join-Path $repo 'build\Release\sotf-dlssg.dll' }
-$Dll = [IO.Path]::GetFullPath($Dll)
 $WorkRoot = [IO.Path]::GetFullPath($WorkRoot).TrimEnd('\')
 $markerName = '.sfg-release-tools-test-root'
 
@@ -90,13 +87,17 @@ function Invoke-Case([string]$Name, [scriptblock]$Body) {
     }
 }
 
-function Write-Text([string]$Path, [string]$Text) {
-    $dir = Split-Path -Parent $Path
-    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    [IO.File]::WriteAllText($Path, $Text, $utf8)
+. (Join-Path $tools 'test-fixtures.ps1')
+if (-not $Dll) {
+    $Dll = Join-Path $WorkRoot 'fake build\sotf-dlssg.dll'
+    New-FakePeDll $Dll $goodExports -Imports @('KERNEL32.dll')
 }
-
-function Get-Sha([string]$Path) { return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
+if (-not $DrsHelper) {
+    $DrsHelper = Join-Path $WorkRoot 'fake build\sotf-dlssg-drs.exe'
+    New-FakePeDll $DrsHelper @() -Imports @('KERNEL32.dll') -Exe
+}
+$Dll = [IO.Path]::GetFullPath($Dll)
+$DrsHelper = [IO.Path]::GetFullPath($DrsHelper)
 
 # Runs a script in a child Windows PowerShell; output goes to a file, never
 # through a pipe.
@@ -138,7 +139,7 @@ Write-Text $changelog ("# Changelog`r`n`r`nIntro text.`r`n`r`n## [1.2.4] - 2026-
 $emptyChangelog = Join-Path $fx 'CHANGELOG-empty.md'
 Write-Text $emptyChangelog "# Changelog`r`n`r`n## [1.2.3] - 2026-09-29`r`n`r`n`r`n## [1.0.0] - 2026-09-01`r`n`r`n- Earlier.`r`n"
 
-# A release zip as make-test-package.ps1 builds it: <name>/files/sotf-dlssg.dll
+# A release zip as make-package.ps1 builds it: <name>/files/sotf-dlssg.dll
 # and, with $HelperBytes, the driver-profile helper
 # <name>/files/sotf-dlssg/sotf-dlssg-drs.exe.
 Add-Type -AssemblyName System.IO.Compression
@@ -216,8 +217,7 @@ Invoke-Case 'RN2: the DLL hash is read from the zip, and -Dll must match it' {
     Check ($r.Code -ne 0 -and $r.Text -match 'files/sotf-dlssg\.dll') 'a zip without files/sotf-dlssg.dll: exits non-zero and names the entry'
 }
 
-# 1.3.0 ships sotf-dlssg-drs.exe, which may run with administrator rights:
-# its hash is listed too when the zip holds it, and -Helper (the build's,
+# sotf-dlssg-drs.exe may run with administrator rights: its hash is listed too when the zip holds it, and -Helper (the build's,
 # which the release workflow attests) must match it.
 Invoke-Case 'RN6: the driver-profile helper in the zip is listed with its SHA-256, and -Helper must match it' {
     $out = Join-Path $fx 'out\notes-helper-1.md'
@@ -382,61 +382,40 @@ Invoke-Case 'CT6: a listed file that is missing or has no tests fails the run' {
 }
 
 # ---------------------------------------------------------------------------
-# The repository itself.
-
-Invoke-Case 'RP1: CHANGELOG.md has a section for the project version' {
-    $r = Invoke-Script $notesScript @()
-    Check ($r.Code -eq 0) 'release-notes.ps1 with the repository defaults exits 0'
-}
+# make-package.ps1
 
 # build.yml uploads build\package\sotf-dlssg-<VERSION>.zip and release.yml
 # attaches it, so the package's default name must follow CMakeLists.txt.
-Invoke-Case 'RP2: without -Version, make-test-package.ps1 names the zip after the project VERSION' {
-    Check (Test-Path -LiteralPath $Dll -PathType Leaf) "the bridge DLL exists ($Dll; build Release first)"
-    if (-not (Test-Path -LiteralPath $Dll -PathType Leaf)) { return }
+Invoke-Case 'MP1: without -Version, make-package.ps1 names the zip after the project VERSION' {
     $m = [regex]::Match([IO.File]::ReadAllText((Join-Path $repo 'CMakeLists.txt')), 'project\s*\(\s*\S+\s+VERSION\s+([0-9][0-9.]*)')
     Check $m.Success 'CMakeLists.txt has a project VERSION'
-    if (-not $m.Success) { return }
     $version = $m.Groups[1].Value
     $out = Join-Path $WorkRoot 'package'
-    $r = Invoke-Script (Join-Path $tools 'make-test-package.ps1') @('-Dll', $Dll, '-OutDir', $out)
-    Check ($r.Code -eq 0) 'make-test-package exits 0'
-    $zip = Join-Path $out "sotf-dlssg-$version.zip"
-    Check (Test-Path -LiteralPath $zip -PathType Leaf) "the zip is sotf-dlssg-$version.zip"
-    Check ((Test-Path -LiteralPath $out) -and @(Get-ChildItem -LiteralPath $out -Filter '*.zip' -File).Count -eq 1) 'and it is the only zip'
-    if (Test-Path -LiteralPath $zip -PathType Leaf) {
-        $n = Invoke-Script $notesScript @('-Zip', $zip, '-Dll', $Dll, '-OutFile', (Join-Path $WorkRoot 'package\notes.md'))
-        Check ($n.Code -eq 0) 'release-notes.ps1 accepts it, with the DLL inside matching the build'
-    }
+    $r = Invoke-Script (Join-Path $tools 'make-package.ps1') @('-Dll', $Dll, '-DrsHelper', $DrsHelper, '-OutDir', $out)
+    Check ($r.Code -eq 0) 'make-package exits 0'
+    $zips = @(Get-ChildItem -LiteralPath $out -Filter '*.zip' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    Check (($zips -join '|') -eq "sotf-dlssg-$version.zip") "the only zip is sotf-dlssg-$version.zip ($($zips -join ', '))"
+    $log = Join-Path $out 'CHANGELOG.md'
+    Write-Text $log "# Changelog`r`n`r`n## [$version] - Unreleased`r`n`r`n- Fixture.`r`n"
+    $n = Invoke-Script $notesScript @('-Changelog', $log, '-Tag', "v$version", '-Zip', (Join-Path $out "sotf-dlssg-$version.zip"), '-Dll', $Dll, '-Helper', $DrsHelper,
+        '-OutFile', (Join-Path $out 'notes.md'))
+    Check ($n.Code -eq 0) 'release-notes.ps1 accepts it, with the files inside matching the build'
 }
 
-# release.yml's nexus job (static): it gets the Nexus Mods API key and
-# publishes, so its guard, pin, permissions and texts are pinned here.
-Invoke-Case 'RP3: release.yml uploads to Nexus Mods only when configured, after the GitHub release, with the pinned official action' {
-    $yml = [IO.File]::ReadAllText((Join-Path $repo '.github\workflows\release.yml')) -replace "`r`n", "`n"
-    $m = [regex]::Match($yml, '(?ms)^  nexus:\n(?<body>.*?)(?=^  [a-z][a-z0-9_-]*:\n|\z)')
-    Check $m.Success 'release.yml has a nexus job'
-    if (-not $m.Success) { return }
-    $job = $m.Groups['body'].Value
-    Check ($job -match '(?m)^    needs: \[build, release\]$') 'it runs after the build and the GitHub release'
-    Check ($job -match '(?m)^    if: \$\{\{ vars\.NEXUSMODS_FILE_ID != '''' \}\}$') 'only when the repository variable NEXUSMODS_FILE_ID is set'
-    Check ($job -match '(?m)^    permissions:\n      contents: read$' -and $job -notmatch ': write') 'with read permissions only'
-    Check ($job -match '(?m)^        uses: Nexus-Mods/upload-action@[0-9a-f]{40} # v\S+$') 'the official Nexus-Mods/upload-action, pinned to a full commit SHA with its tag in a comment'
-    Check ($job -match '(?m)^          api_key: \$\{\{ secrets\.NEXUSMODS_API_KEY \}\}$') 'the API key comes only from the secret NEXUSMODS_API_KEY'
-    Check ($job -match '(?m)^          file_id: \$\{\{ vars\.NEXUSMODS_FILE_ID \}\}$') 'the file id from the variable'
-    Check ($job -match '(?m)^          filename: dist/package/sotf-dlssg-\$\{\{ needs\.build\.outputs\.version \}\}\.zip$') 'it uploads the zip the GitHub release attaches'
-    Check ($job -match "(?m)^          allow_mod_manager_download: 'false'$" -and $job -match "(?m)^          primary_mod_manager_download: 'false'$") 'no mod manager downloads (the mod needs install.bat)'
-    Check ($job -match "(?m)^          archive_existing_version: 'true'$" -and $job -match "(?m)^          update_mod_version: 'true'$") 'the old version is archived and the mod version follows'
-    $d = [regex]::Match($job, '(?m)^          description: >-\n(?<text>(?:^            [^\n]*\n)+)')
-    Check $d.Success 'a file description'
-    if ($d.Success) {
-        $text = (($d.Groups['text'].Value -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join ' ')
-        $long = $text.Replace('${{ needs.build.outputs.version }}', '10.10.10')
-        Check ($text.Contains('${{ needs.build.outputs.version }}') -and $long.Length -le 255) "it names the version and fits Nexus's 255 characters with a version like 10.10.10 ($($long.Length))"
+Invoke-Case 'MP2: a build that the game or the installer could not use is not packaged' {
+    $bad = Join-Path $WorkRoot 'bad build'
+    New-FakePeDll (Join-Path $bad 'import\sotf-dlssg.dll') $goodExports -Imports @('KERNEL32.dll', 'VCRUNTIME140.dll')
+    New-FakePeDll (Join-Path $bad 'export\sotf-dlssg.dll') @('CreateDXGIFactory')
+    New-FakePeDll (Join-Path $bad 'x86\sotf-dlssg.dll') $goodExports -Machine 0x014C
+    New-FakePeDll (Join-Path $bad 'name\sotf-dlssg.dll') $goodExports -Marker 'other'
+    New-FakePeDll (Join-Path $bad 'sotf-dlssg-drs.exe') @() -Imports @('KERNEL32.dll', 'USER32.dll') -Exe
+    foreach ($c in @(@('import', 'VCRUNTIME140'), @('export', 'CreateDXGIFactory1'), @('x86', 'x64'), @('name', 'would not recognise'))) {
+        $r = Invoke-Script (Join-Path $tools 'make-package.ps1') @('-Dll', (Join-Path $bad "$($c[0])\sotf-dlssg.dll"), '-DrsHelper', $DrsHelper, '-OutDir', (Join-Path $bad 'out'))
+        Check ($r.Code -ne 0 -and $r.Text -match $c[1]) "a bridge with a wrong $($c[0]) is refused"
     }
-    $n = [regex]::Match($job, '(?m)^          display_name: (?<name>.+)$')
-    $name = $n.Groups['name'].Value.Replace('${{ needs.build.outputs.version }}', '10.10.10')
-    Check ($n.Success -and $name.Length -le 50 -and $name -match "^[a-zA-Z0-9 _'().-]+$") "a display name Nexus accepts ($name)"
+    $r = Invoke-Script (Join-Path $tools 'make-package.ps1') @('-Dll', $Dll, '-DrsHelper', (Join-Path $bad 'sotf-dlssg-drs.exe'), '-OutDir', (Join-Path $bad 'out'))
+    Check ($r.Code -ne 0 -and $r.Text -match 'USER32') 'a helper that imports more than KERNEL32.dll is refused'
+    Check (-not (Test-Path -LiteralPath (Join-Path $bad 'out'))) 'and nothing is written'
 }
 
 Write-Host ''

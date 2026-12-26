@@ -1,9 +1,9 @@
-# Builds sotf-dlssg on every push to main and every pull request: the pinned
-# dependencies (cached), the Release build, the import allow-lists of the DLL
-# and of the driver-profile helper sotf-dlssg-drs.exe, the unit tests that need
-# no GPU, the release helper tests and the release zip, which is uploaded as
-# a workflow artifact with the DLL and the helper. release.yml calls this workflow for a
-# tag and publishes what it built.
+# Checks every push to main and every pull request, in two jobs. "scripts" tests
+# the installer, the uninstaller, the log collector and the release scripts on
+# fake game folders and needs no C++ build. "build" makes the Release build,
+# checks what the DLL and the driver-profile helper import, runs the unit tests
+# that need no GPU, and uploads the release zip with the two files as a workflow
+# artifact. release.yml calls this workflow for a tag and publishes what it built.
 name: build
 
 on:
@@ -21,6 +21,53 @@ permissions:
   contents: read
 
 jobs:
+  scripts:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # The cache key is a hash of the pins in fetch-deps.ps1 (the Streamline zip's version, size,
+      # SHA-256, DLL and license lists, and the NVAPI commit and file
+      # hashes), so it changes exactly when the staged files would.
+      - name: Read the dependency pins
+        id: meta
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $m = [regex]::Match([IO.File]::ReadAllText('CMakeLists.txt'), 'project\s*\(\s*\S+\s+VERSION\s+([0-9][0-9.]*)')
+          if (-not $m.Success) { throw 'no project VERSION in CMakeLists.txt' }
+          $version = $m.Groups[1].Value
+          $pins = @(Get-Content -LiteralPath 'tools\fetch-deps.ps1' |
+              Where-Object { $_ -match '^\$(Sl|Nvapi)\w*\s*=' -or $_ -match "^\s*'[^']+'\s*=\s*'[0-9a-f]{40}'" } |
+              ForEach-Object { $_.Trim() })
+          if ($pins.Count -lt 5) { throw "only $($pins.Count) pin lines found in tools\fetch-deps.ps1" }
+          $sha = [Security.Cryptography.SHA256]::Create()
+          $key = (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($pins -join "`n")) | ForEach-Object { $_.ToString('x2') }) -join '')
+          Write-Host "version $version, $($pins.Count) pin lines, key $key"
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$version`n" + "deps-key=$key`n")
+
+      - name: Restore the pinned dependencies
+        uses: actions/cache@v4
+        with:
+          path: deps
+          key: deps-${{ runner.os }}-${{ steps.meta.outputs.deps-key }}
+
+      # Idempotent: after a cache hit it only verifies the staged files
+      # (hashes and NVIDIA's signatures); otherwise it downloads the
+      # Streamline SDK zip and the NVAPI headers and checks them.
+      - name: Fetch the pinned dependencies
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\fetch-deps.ps1
+
+      - name: Installer, uninstaller and log collector tests
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\test-dev-scripts.ps1
+
+      - name: Release script tests
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\test-release-tools.ps1
+
   build:
     runs-on: windows-latest
     timeout-minutes: 60
@@ -125,16 +172,15 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-ci-tests.ps1 -Source ($sources -join ',')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # release-notes.ps1 and run-ci-tests.ps1 against fixtures, a
-      # CHANGELOG.md section for the project version, and the default package
-      # name sotf-dlssg-<VERSION>.zip for this build's DLL.
-      - name: Release tool tests
+      # The release notes come from this section, so a version without one
+      # stops here and not on release day.
+      - name: Check that CHANGELOG.md has a section for the version
         shell: cmd
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\test-release-tools.ps1
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\release-notes.ps1
 
       - name: Build the release zip
         shell: cmd
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\make-test-package.ps1
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\make-package.ps1
 
       - name: Upload the release zip
         uses: actions/upload-artifact@v4

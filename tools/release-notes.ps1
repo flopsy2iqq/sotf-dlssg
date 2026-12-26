@@ -14,7 +14,7 @@
   into the game; with -Dll, that file must have the same SHA-256 (the
   release workflow attests the build's sotf-dlssg.dll next to the zip). When
   the zip holds the driver-profile helper
-  <folder>/files/sotf-dlssg/sotf-dlssg-drs.exe (1.3.0 and later), its SHA-256 is
+  <folder>/files/sotf-dlssg/sotf-dlssg-drs.exe, its SHA-256 is
   listed too, and -Helper must match it the same way.
 
   Without -Zip it only checks that the section exists and is not empty, and
@@ -30,7 +30,7 @@
   The git tag being released (the release workflow passes GITHUB_REF_NAME).
 
 .PARAMETER Zip
-  The release zip built by make-test-package.ps1.
+  The release zip built by make-package.ps1.
 
 .PARAMETER Dll
   The bridge DLL that is attested next to the zip.
@@ -171,7 +171,7 @@ try {
         $helperRow
         ''
         "$(if ($helperSha) { 'These files have' } else { 'Both files have' }) a GitHub build provenance attestation from the release workflow of this repository."
-        'The installed bridge is the same file, so it verifies too: <game>\sotf-dlssg.dll in ReShade mode, <game>\dxgi.dll in standalone mode.'
+        'The installed bridge, <game>\dxgi.dll, is the same file as sotf-dlssg.dll, so it verifies too.'
         ''
         "Verify with: ``gh attestation verify <file> --repo $Repo``"
         ''

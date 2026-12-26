@@ -25,17 +25,17 @@
   commit of github.com/NVIDIA/nvapi into <DepsDir>\nvapi and verifies each
   file's git blob SHA-1.
 
-  Spoof (only with -Only Spoof; the test package's install.ps1 asks for it on
-  an RTX 30): downloads version.dll and dlssg_sm86.ini of dlssg_for_sm86
+  Spoof (only with -Only Spoof; the package's install.ps1 asks for it on an RTX 20
+  or RTX 30): downloads version.dll and dlssg_sm86.ini of dlssg_for_sm86
   0.3.5, the files of commit 9621db5 of github.com/sdli1995/dlssg_for_sm86
   (pins in dev-common.ps1), from raw.githubusercontent.com into
   <DepsDir>\dlssg_for_sm86-0.3.5. Each file is checked against its size and
   git blob SHA-1, version.dll also against its SHA-256, in <DepsDir>\download
   first; only when every requested file matches are they moved into place,
   and on any mismatch the downloads are deleted. Never the repository
-  archive and nothing under alternatives/ (spec 10).
+  archive and nothing under alternatives/.
 
-  Mfg (only with -Only Mfg; the test package's install.ps1 asks for it on a
+  Mfg (only with -Only Mfg; the package's install.ps1 asks for it on a
   PC whose NVIDIA GPUs are all RTX 40): downloads MFGUnlocker-v1.5.0-hotfix.1.zip,
   the release asset of tag v1.5.0-hotfix.1 of github.com/dashdogy/MFG-Unlocker (pins in
   dev-common.ps1), into <DepsDir>\download, checks its size and SHA-256 and

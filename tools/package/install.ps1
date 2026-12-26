@@ -1,246 +1,105 @@
 <#
 .SYNOPSIS
-  Installs this sotf-dlssg test build into Assetto Corsa.
+  Installs sotf-dlssg into Sons Of The Forest.
 
 .DESCRIPTION
-  Part of the test package built by tools\make-test-package.ps1, where it is
-  scripts\install.ps1 and install.bat in the package root starts it; it needs
-  neither the repository nor any build tool. It asks for one thing, the game
-  folder, in a window; then it prints what it finds and decides, and runs to
-  the end. The package layout:
-    install.bat          starts this script
-    files\               sotf-dlssg.dll, apps\lua\SotfDlssg, sotf-dlssg\ (the
-                         uninstaller and the log collector for the game
-                         folder), and deps\ for the downloads
-    scripts\             this script and the ones it runs
-    tools\               uninstall.bat, collect-logs.bat
-    docs\                READMEs, LICENSE, EXCEPTIONS.md, THIRD_PARTY_NOTICES.txt,
-                         README-test.txt
+  install.bat in the package root starts this script. It asks for the game
+  folder in a window (with the one found through Steam selected), and on an
+  RTX 40 or RTX 50 whether it may turn NVIDIA Smooth Motion off for this game;
+  everything else runs by itself:
 
-  1. Refuses while acs.exe is running. Without -GameDir it opens a folder
-     window (Explorer's folder picker) with the game folder it found through
-     Steam's libraryfolders.vdf selected, or at This PC when there is none;
-     a folder without acs.exe is refused with a message and the window opens
-     again, and Cancel ends the install without any change. -NoFolderDialog,
-     or a session without a console window or with redirected input, takes
-     the folder found through Steam without a window. When this account may not write into
-     the game folder (a game under C:\Program Files (x86)), it starts itself
-     again with administrator rights, once, and that window goes on; the
-     Windows UAC prompt is the only question. It refuses when Windows Smart
-     App Control is on, because that blocks the unsigned bridge DLL (in
-     evaluation mode it only warns).
-  2. Without -StreamlineDir it gets NVIDIA Streamline 2.14.1. An earlier
-     install's copy in <game>\sotf-dlssg\sl is used again when each file the
-     install copies is there with its pinned SHA-256 and each DLL carries
-     NVIDIA's signature (the checks a download gets; the pins are in
-     scripts\dev-common.ps1): the files are copied into
-     files\deps\streamline-2.14.1-installed, checked again there, installed
-     from there (they are already this version, so nothing in the game
-     folder is rewritten), and that copy is deleted afterwards; it says
-     "Streamline 2.14.1 is already installed and verified; not downloaded
-     again". Otherwise scripts\fetch-deps.ps1 gets it into files\deps\:
-     downloaded from NVIDIA's GitHub release only when not already there,
-     SHA-256 and NVIDIA signatures verified. It prints where NVIDIA's license
-     files are; installing means accepting them. When a download fails (here,
-     or for dlssg_for_sm86 and MFG-Unlocker below), the message names the
-     address to open in a web browser and the file it saves; that file, put
-     next to install.bat, is used by the next run instead of a download,
-     after the same checks (size, SHA-256, signatures), and refused when it
-     does not match.
-  3. dlssg_for_sm86 (spec 10), unless -NoSpoof is given. It reads every
-     display adapter (the PNPDeviceID and name of each Win32_VideoController) and
-     looks only at the NVIDIA ones:
-       - RTX 30 or RTX 2050 (Ampere SM86, desktop or laptop; the RTX 2050
-         is a GA107), and RTX 20 (experimental: a TU102, TU104 or TU106 chip
-         whose name says RTX, as GeForce RTX 20, TITAN RTX and Quadro RTX;
-         dlssg_for_sm86 0.3.1 and newer run there with the same files): it prints what
-         dlssg_for_sm86 is, then gets dlssg_for_sm86 0.3.5 (version.dll and
-         dlssg_sm86.ini of commit 9621db5 of github.com/sdli1995/dlssg_for_sm86)
-         with scripts\fetch-deps.ps1 into files\deps\, checks their git blob SHA-1
-         (version.dll also its size and SHA-256), and has dev-install.ps1 put
-         them next to acs.exe. A pinned 0.3.5 file that is already in the game
-         folder is not downloaded again; it is recorded as found, and
-         uninstall.ps1 leaves it (one an earlier install put there stays
-         recorded as installed). Any other version.dll (another mod, another
-         dlssg_for_sm86 version), also one put over the version.dll an
-         earlier install put there, is left untouched with a warning, and
-         the spoof is not installed (the earlier record stays). A download
-         that fails its checks is deleted and stops the install with nothing
-         changed.
-       - RTX 40 and RTX 50, also next to one of the GPUs above: no spoof is
-         needed (RTX 40 only: see 3b).
-       - GTX 16, MX and T-series (Turing without tensor cores, no DLSS):
-         frame generation is not supported there; no spoof.
-       - A TU102, TU104 or TU106 ID whose name does not say RTX (an RTX 20
-         before the NVIDIA driver is installed names itself "Microsoft Basic
-         Display Adapter"): no spoof; it says to install the driver and run
-         install.bat again.
-     3b. MFG-Unlocker, unless -NoMfgUnlocker is given, only when every NVIDIA
-     adapter is an RTX 40 (Ada; no RTX 30 and no RTX 50 next to it). NVIDIA
-     allows 2X there and 3X/4X only on RTX 50; MFG-Unlocker lifts that. It
-     prints what MFG-Unlocker is, then gets the pinned release (the asset
-     MFGUnlocker-v1.5.0-hotfix.1.zip of tag v1.5.0-hotfix.1 of
-     github.com/dashdogy/MFG-Unlocker, release 1.5.0 plus the fix for its video
-     memory leak)
-     with scripts\fetch-deps.ps1 into files\deps\, checks the zip's size and
-     SHA-256 and the SHA-256 of MFGUnlocker.dll in it, and has dev-install.ps1
-     put that DLL into <game>\sotf-dlssg\mfg\version.dll (never next to
-     acs.exe), where the bridge loads it. A copy that is already there as the
-     pinned version is not downloaded again. A download that fails or does
-     not match is deleted with a warning, and everything else is installed
-     (frame generation stays at 2X). It is not installed, with a warning, next
-     to dlssg_for_sm86's version.dll, next to an MFG-Unlocker the user
-     installed (a proxy name next to acs.exe that exports
-     MfgUnlockSingleModuleQuery, or the file names of its builds), or over a
-     file in sotf-dlssg\mfg that no install put there. Next to another mod's
-     version.dll it is installed with a warning: when Windows loads that
-     file (Windows 10 does), the bridge does not load MFG-Unlocker. On any
-     other PC, with -NoMfgUnlocker, or next to a user's copy, a copy an
-     earlier install put into sotf-dlssg\mfg is removed (only while it is the
-     file installed).
-  4. Runs scripts\dev-install.ps1 -AutoUpgrade with files\sotf-dlssg.dll, the
-     CSP Lua app files\apps\lua\SotfDlssg and, as -Tools, files\sotf-dlssg: the
-     uninstaller and the log collector go into <game>\sotf-dlssg
-     (uninstall.bat, collect-logs.bat, and the scripts they run in
-     scripts\), so that the unpacked package and its zip can be deleted
-     after the install. -Mode Auto (the default) installs
-     standalone (the bridge as <game>\dxgi.dll) when the game has no dxgi.dll,
-     and next to ReShade when ReShade is the game's dxgi.dll; it refuses any
-     other dxgi.dll. The Lua app goes to <game>\apps\lua\SotfDlssg; a folder of
-     that name that no install of this project created is refused.
-     Over an earlier install (any older package, any older manifest) it is an
-     upgrade that needs nothing from the user: files the manifest records as
-     ours are replaced even when they were changed (a copy of a changed one
-     stays in <game>\sotf-dlssg\install\backup), files the new build no longer
-     ships are removed, and when the mode has to change (ReShade was
-     installed or removed since) the old mode's files are undone and the new
-     mode installed in the same run.
-  5. NVIDIA Smooth Motion, unless -KeepSmoothMotion is given, only when an
-     NVIDIA adapter is an RTX 40 or RTX 50 (the GPUs it runs on). Smooth
-     Motion is the driver's own frame generation; it takes over the game's
-     window, also while the NVIDIA App shows it off, and DLSS-G cannot run
-     on top of it (GitHub issue 10). The driver-profile helper the install
-     put into <game>\sotf-dlssg (sotf-dlssg-drs.exe) reads, without
-     administrator rights, "Smooth Motion - Enabled APIs" (0xB0CC0875) of
-     the driver profile that holds acs.exe ("Assetto Corsa") and of the
-     global profile. When DX11 is among the APIs in effect, it prints a
-     notice and has the helper remove DX11 in that profile, never in the
-     global one; Windows asks for administrator rights for that (UAC),
-     unless the installer already has them. The manifest records the
-     profile, the value before and the value written (driverProfile), so
-     that the uninstaller restores it. A declined prompt or a failed helper
-     is a warning, and the rest of the install stays. When DX11 is already
-     excluded, nothing is changed; the record of an earlier install stays
-     while the profile still holds the value it wrote.
-  Undo with <game>\sotf-dlssg\uninstall.bat (or this package's
-  tools\uninstall.bat).
+  1. The checks: the game is closed, the folder is the game's and not a
+     dedicated server's, and there is no dxgi.dll of another program in it
+     (ReShade, for example): sotf-dlssg never replaces one. RedLoader and its
+     mods stay as they are. When the folder needs administrator rights, the
+     installer starts itself again with them (Windows asks).
+  2. NVIDIA Streamline 2.14.1, from NVIDIA's GitHub release, checked by its
+     SHA-256 and NVIDIA's signatures. An intact copy of an earlier install is
+     used again instead of a download.
+  3. By the NVIDIA GPU: dlssg_for_sm86 on RTX 20, RTX 30 and RTX 2050, or
+     MFG-Unlocker when every NVIDIA GPU is an RTX 40; both from their authors'
+     repositories, checked against pinned hashes. RTX 50 needs neither. What an
+     earlier install put there and this PC does not need any more is removed.
+  4. scripts\dev-install.ps1 copies the files and records them, and undoes
+     everything when a step fails. The uninstaller and the log collector go
+     into <game>\sotf-dlssg, so the unpacked package can be deleted.
+  5. NVIDIA Smooth Motion (RTX 40 and RTX 50), the driver's own frame
+     generation, which DLSS Frame Generation cannot run together with. After
+     your yes, the helper <game>\sotf-dlssg\sotf-dlssg-drs.exe takes DX11 out of
+     "Smooth Motion - Enabled APIs" in the driver profile of this game only;
+     Windows asks for administrator rights for it. The uninstaller puts the old
+     value back.
 
-  The last line is "Press Enter to exit", so that a double-clicked window
-  stays open; not with -NoPause or when the input is redirected.
+  Run again, or from a newer package, it upgrades in place and keeps your
+  settings. Undo with <game>\sotf-dlssg\uninstall.bat.
+
+  When a download fails, the message names the address to open in a web browser
+  and the file it saves; put that file next to install.bat, and the next run
+  uses it after the same checks.
 
 .PARAMETER GameDir
-  The game folder (the one with acs.exe), for scripts and advanced use: no
-  folder window opens.
+  The game folder (the one with SonsOfTheForest.exe); no window opens.
 
 .PARAMETER NoFolderDialog
-  Take the game folder found through Steam without opening the folder
-  window (the behaviour before 1.3.0).
+  Take the folder found through Steam without the window.
 
 .PARAMETER NoSpoof
-  Skip step 3: no GPU check, no dlssg_for_sm86 download or install. Spoof
-  files an earlier run installed stay, and uninstall.ps1 still removes them.
+  Install without dlssg_for_sm86, and remove the copy an earlier install put
+  there. On RTX 20 and RTX 30, frame generation then does not run.
 
 .PARAMETER NoMfgUnlocker
-  Skip step 3b: no MFG-Unlocker download or install, and the copy an earlier
-  run put into <game>\sotf-dlssg\mfg is removed.
+  Install without MFG-Unlocker, and remove the copy an earlier install put
+  there. On RTX 40, frame generation then runs at 2X only.
 
-.PARAMETER KeepSmoothMotion
-  Skip step 5: the NVIDIA driver profile is not read or changed. A change an
-  earlier install made stays recorded, and the uninstaller still restores
-  it; to get Smooth Motion back before that, see the README.
+.PARAMETER SmoothMotion
+  Ask (the default), Off: turn NVIDIA Smooth Motion off for this game without
+  the question, or Keep: leave the driver profile alone.
 
-.PARAMETER NoElevate
-  For tests: when the game folder is not writable, refuse instead of
-  starting again with administrator rights; and step 5 does not ask for them
-  either (it warns and changes nothing when it would need them).
-
-.PARAMETER Elevated
-  Set by the script itself on the elevated run, so that it restarts only once.
-
-.PARAMETER GpuDeviceIds
-  For tests: the display adapters as PCI vendor:device IDs in hex (such as
-  10DE:2206, or "8086:9A49,10DE:25A0" for two) instead of the ones Windows
-  reports, each optionally with the name Windows would report
-  ("10DE:1E84=NVIDIA GeForce RTX 2070 SUPER"); RTX 20 needs "RTX" in it.
-
-.PARAMETER SpoofSourceDir
-  For tests: a folder whose version.dll and dlssg_sm86.ini stand in for the
-  download; they go through the same checks.
-
-.PARAMETER SpoofPins
-  For tests: a JSON file with the pins of the -SpoofSourceDir files (see
-  Get-SpoofPins in scripts\dev-common.ps1).
-
-.PARAMETER MfgSourceDir
-  For tests: a folder whose MFGUnlocker-v1.5.0-hotfix.1.zip stands in for the
-  download; it goes through the same checks.
-
-.PARAMETER MfgPins
-  For tests: a JSON file with the pins of that zip (see Get-MfgPins in
-  scripts\dev-common.ps1).
-
-.PARAMETER DrsHelper
-  For tests: a stand-in for the driver-profile helper of step 5, a .ps1
-  that runs in this console and is never elevated.
-
-.PARAMETER DrsDeclineUac
-  For tests: step 5 acts as if the Windows prompt for administrator rights
-  was declined.
+.PARAMETER NoPause
+  Do not wait for Enter at the end.
 
 .EXAMPLE
   install.bat
 
 .EXAMPLE
-  install.bat -NoSpoof
+  install.bat -GameDir "D:\Games\Sons Of The Forest"
 
 .EXAMPLE
-  install.bat -NoMfgUnlocker
-
-.EXAMPLE
-  install.bat -KeepSmoothMotion
+  install.bat -NoMfgUnlocker -SmoothMotion Keep
 #>
 param(
     [string]$GameDir,
-    [ValidateSet('Auto', 'ReShade', 'Standalone')]
-    [string]$Mode = 'Auto',
-    [string]$StreamlineDir,
+    [switch]$NoFolderDialog,
     [switch]$NoSpoof,
+    [switch]$NoMfgUnlocker,
+    [ValidateSet('Ask', 'Off', 'Keep')]
+    [string]$SmoothMotion = 'Ask',
     [switch]$NoPause,
-    [switch]$NoElevate,
+    # Set by the script itself on the run with administrator rights.
     [switch]$Elevated,
+
+    # The rest is for tests (tools\test-dev-scripts.ps1) and development.
+    # A folder with Streamline's DLLs instead of the download.
+    [string]$StreamlineDir,
+    # Never ask Windows for administrator rights.
+    [switch]$NoElevate,
+    # The display adapters as PCI IDs, such as "8086:9A49,10DE:25A0", each
+    # optionally with a name: "10DE:1E84=NVIDIA GeForce RTX 2070 SUPER".
     [string[]]$GpuDeviceIds,
+    # Local stand-ins for the downloads, and their pins (JSON).
     [string]$SpoofSourceDir,
     [string]$SpoofPins,
-    [switch]$NoMfgUnlocker,
     [string]$MfgSourceDir,
     [string]$MfgPins,
-    [switch]$KeepSmoothMotion,
+    # Every download fails at once, as without a network.
+    [switch]$FailDownloads,
+    # A stand-in for the driver-profile helper, a declined Windows prompt, and
+    # the step on any GPU (it does nothing in the game there).
     [string]$DrsHelper,
     [switch]$DrsDeclineUac,
-    # Developer note, not for users and not in the help above: step 5 runs
-    # on any GPU, so that the driver-profile write and its restore can be
-    # tried on a PC without an RTX 40 or 50 (the maintainer's RTX 3080):
-    # install.bat -SmoothMotionAnyGpu, then uninstall.bat. Smooth Motion
-    # itself does not run there, so the change does nothing in the game.
     [switch]$SmoothMotionAnyGpu,
-    # For tests only: every download fails at once, as without a network, so
-    # that the files put next to install.bat by hand are tried (fetch-deps.ps1).
-    [switch]$FailDownloads,
-    [switch]$NoFolderDialog,
-    # For tests only (tools\test-dev-scripts.ps1), so that no window ever
-    # shows there: a script that stands in for the folder picker and its
-    # message box (-Mode pick|warn), a session that counts as interactive,
-    # and the Steam folder that the search for the game reads.
+    # A stand-in for the folder window, a session that counts as interactive,
+    # and the Steam folder to search.
     [string]$FolderPicker,
     [switch]$AssumeInteractive,
     [string]$SteamPath
@@ -256,303 +115,224 @@ $depsDir = Join-Path $filesDir 'deps'
 
 function Say([string]$Message) { Write-Host "install: $Message" }
 
-# The last line: a double-clicked window stays open until Enter. Never with
-# -NoPause or with redirected input.
-function Wait-BeforeClose {
-    if ($NoPause) { return }
-    try { if ([Console]::IsInputRedirected) { return } } catch { return }
-    try { [void](Read-Host 'Press Enter to exit') } catch { }
-}
-
 # The uninstaller and the log collector that the install puts into the game folder.
 function Get-InstalledTool([string]$Game, [string]$Name) { return Join-Path (Join-Path $Game $script:SfgDataDirName) $Name }
 
-# The installed Streamline of an earlier install, copied into $To and
-# checked there with the checks a download gets: the folder to install
-# from, or the reason it cannot be used (then $To is gone again). The copy
-# keeps dev-install.ps1 from reading and writing the same files.
-function Copy-InstalledStreamline([string]$Game, [string]$To) {
-    if (Test-Path -LiteralPath $To) { Remove-Item -LiteralPath $To -Recurse -Force }
-    $data = Join-Path $Game $script:SfgDataDirName
-    $from = Join-Path $data $script:SfgSlDirName
-    $problem = ''
-    if (-not (Test-Path -LiteralPath (Join-Path $data 'install\dev-manifest.json') -PathType Leaf)) { $problem = 'there is no install to take them from' }
-    if (-not $problem) { $problem = Get-StreamlineRuntimeProblem $from }
-    if (-not $problem) {
-        New-Item -ItemType Directory -Path $To -Force | Out-Null
-        foreach ($name in $script:SfgSlRuntimeSha256.Keys) { Copy-Item -LiteralPath (Join-Path $from $name) -Destination (Join-Path $To $name) }
-        $problem = Get-StreamlineRuntimeProblem $To
-        if ($problem) { $problem = "their copy in $To`: $problem" }
-    }
-    if ($problem) {
-        if (Test-Path -LiteralPath $To) { Remove-Item -LiteralPath $To -Recurse -Force }
-        return [pscustomobject]@{ Dir = $null; From = $from; Problem = $problem }
-    }
-    return [pscustomobject]@{ Dir = $To; From = $from; Problem = '' }
-}
-
-# Printed before the download, from spec 10; the install goes on without a question.
-# $Class: 'RTX 30 or RTX 2050 (Ampere SM86)' or 'RTX 20'.
-function Write-SpoofNotice([string]$Game, [string]$Class) {
-    $v = $script:SfgSpoofVersion
-    Say ("This PC has an $Class GPU. NVIDIA allows DLSS Frame Generation only on RTX 40 and newer; on that GPU it runs " +
-        "through dlssg_for_sm86, which the installer now downloads and puts next to acs.exe:")
-    Write-Host "  - What: dlssg_for_sm86 $v, the files version.dll and dlssg_sm86.ini of commit $($script:SfgSpoofCommit)"
-    Write-Host "    (tag $v) of https://github.com/$($script:SfgSpoofRepository), checked against their pinned hashes"
-    Write-Host '    before anything is installed.'
-    Write-Host '  - Who: a third-party project by sdli1995, which includes Coldwood1026''s RTX 20 work. It is not part of'
-    Write-Host '    sotf-dlssg and not NVIDIA software.'
-    Write-Host '  - License: the repository has no LICENSE file; its README says the project source is GPLv3, but no source'
-    Write-Host '    is published.'
-    Write-Host '  - NVIDIA: the binary embeds NVIDIA''s nvngx_dlssg.dll, which is not relicensed. Running it on RTX 30 or'
-    Write-Host '    RTX 20 circumvents a technical limitation, which section 4.d of the NVIDIA RTX SDKs License forbids, and'
-    Write-Host '    you are that license''s licensee.'
-    Write-Host '  - Risk: it runs inside the game and changes the GPU architecture that NVIDIA''s driver interface reports'
-    Write-Host "    to it (CSP sees that too). If the game misbehaves, $(Get-InstalledTool $Game 'uninstall.bat') removes it again."
-    Write-Host '  - To install without it: install.bat -NoSpoof.'
-}
-
-# Step 3: the dev-install.ps1 arguments for dlssg_for_sm86 (none when there
-# is nothing to install or record). Downloads what is missing; refuses when
-# a download fails its checks.
-function Get-SpoofInstallArgs([string]$Game) {
-    $none = @{}
-    if ($NoSpoof) {
-        Say 'dlssg_for_sm86: skipped (-NoSpoof).'
-        return $none
-    }
-    try {
-        $adapters = @(Get-GpuAdapters $GpuDeviceIds)
-    } catch {
-        if (Test-IsRefusal $_) { throw }
-        Say "WARNING: the GPUs could not be read ($($_.Exception.Message)), so dlssg_for_sm86 is not installed. On an RTX 30 or RTX 20, run install.bat again."
-        return $none
-    }
-    $nvidia = @($adapters | Where-Object { $_.VendorId -eq $script:SfgNvidiaVendorId })
-    foreach ($a in $nvidia) { Say "GPU: $($a.Name) (PCI $($a.Id), $(Get-GpuArchText $a))" }
-    if ($nvidia.Count -eq 0) {
-        Say 'no NVIDIA GPU found. DLSS Frame Generation needs an NVIDIA RTX GPU; dlssg_for_sm86 is not installed.'
-        return $none
-    }
-    if (@($nvidia | Where-Object { $_.Arch -eq 'Ada' -or $_.Arch -eq 'Blackwell' }).Count -gt 0) {
-        Say 'RTX 40 or newer: DLSS Frame Generation runs on it natively; dlssg_for_sm86 is not needed and not installed.'
-        return $none
-    }
-    $sm86 = @($nvidia | Where-Object { $_.SpoofGpu -eq 'AmpereSm86' })
-    $rtx20 = @($nvidia | Where-Object { $_.SpoofGpu -eq 'TuringRtx' })
-    if ($sm86.Count -eq 0 -and $rtx20.Count -eq 0) {
-        $unnamed = @($nvidia | Where-Object { Test-TuringTensorIdWithoutRtxName $_ })
-        if ($unnamed.Count -gt 0) {
-            Say ("$($unnamed[0].Name) (PCI $($unnamed[0].Id)) has the device ID of a Turing chip with tensor cores, but its " +
-                'name does not say RTX, so dlssg_for_sm86 is not installed. If it is an RTX 20, install the NVIDIA driver ' +
-                '(R580 or newer; Windows then names the card, for example NVIDIA GeForce RTX 2070 SUPER) and run install.bat ' +
-                'again. The bridge is installed anyway.')
-        } elseif (@($nvidia | Where-Object { $_.Arch -eq 'Turing' }).Count -gt 0) {
-            Say ('GTX 16, MX and T-series GPUs are not supported: these Turing chips have no tensor cores and no DLSS, so ' +
-                'frame generation does not run on them, and dlssg_for_sm86 is not installed. The bridge is installed anyway; ' +
-                'without frame generation the game runs as it does without it.')
-        } else {
-            Say 'no RTX 30, RTX 2050 (Ampere SM86) or RTX 20 GPU: dlssg_for_sm86 is not installed.'
-        }
-        return $none
-    }
-    # dlssg_for_sm86 0.3.1 and newer run on RTX 20 with the same two files
-    # (its README; its author tested an RTX 2080 Ti); with sotf-dlssg that is
-    # still experimental.
-    $class = 'RTX 30 or RTX 2050 (Ampere SM86)'
-    if ($sm86.Count -eq 0) {
-        $class = 'RTX 20'
-        Say ('RTX 20 via dlssg_for_sm86 (experimental): dlssg_for_sm86 0.3.1 and newer run DLSS Frame Generation on RTX 20 ' +
-            'with the same files as on RTX 30, and its author tested it on an RTX 2080 Ti. With sotf-dlssg, RTX 20 is still ' +
-            'experimental: please report how it runs at https://github.com/flopsy2iqq/sotf-dlssg/issues and attach the zip ' +
-            "that $(Get-InstalledTool $Game 'collect-logs.bat') makes.")
-    }
-
-    $what = "$($script:SfgSpoofProject) $($script:SfgSpoofVersion)"
-    $pins = Get-SpoofPins $SpoofPins
-    $state = @{}
-    foreach ($n in $script:SfgSpoofNames) {
-        $path = Join-Path $Game $n
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $state[$n] = 'absent' }
-        elseif (-not (Get-SpoofFileProblem $path $pins[$n])) { $state[$n] = 'pinned' }
-        else { $state[$n] = 'other' }
-    }
-    $versionDll = Join-Path $Game 'version.dll'
-    if ($state['version.dll'] -eq 'other') {
-        Say ("WARNING: $versionDll is not $what (SHA-256 $(Get-Sha256OfFile $versionDll)); it is another mod's " +
-            'version.dll or another dlssg_for_sm86 version. It was left untouched, and dlssg_for_sm86 was not installed. ' +
-            "Frame generation runs on this $class GPU only if that file is a dlssg_for_sm86 that supports it. To get " +
-            "$what instead, remove version.dll and dlssg_sm86.ini from the game folder yourself and run install.bat again.")
-        return $none
-    }
-    if ($state['dlssg_sm86.ini'] -eq 'other') {
-        Say "note: $Game\dlssg_sm86.ini differs from the $what default; it is kept as it is."
-    }
-    $result = @{}
-    $found = @($script:SfgSpoofNames | Where-Object { $state[$_] -eq 'pinned' })
-    if ($found.Count -gt 0) {
-        Say "$what`: $($found -join ' and ') already in the game folder as the pinned version; not downloaded and not replaced."
-        $result.SpoofFound = $found
-    }
-    $fetch = @($script:SfgSpoofNames | Where-Object { $state[$_] -eq 'absent' })
-    if ($fetch.Count -gt 0) {
-        Write-SpoofNotice $Game $class
-        $deps = $depsDir
-        $fetchArgs = @{ Only = 'Spoof'; SpoofFiles = $fetch; DepsDir = $deps; LocalDir = $packageRoot; FailDownloads = $FailDownloads }
-        if ($SpoofSourceDir) { $fetchArgs.SpoofSourceDir = $SpoofSourceDir }
-        if ($SpoofPins) { $fetchArgs.SpoofPins = $SpoofPins }
-        & (Join-Path $scripts 'fetch-deps.ps1') @fetchArgs
-        if ($LASTEXITCODE -ne 0) { Stop-Refused "getting $what failed (see above). Nothing was installed." }
-        $staged = Join-Path $deps $script:SfgSpoofDirName
-        $files = @()
-        foreach ($n in $fetch) {
-            $file = Join-Path $staged $n
-            $problem = Get-SpoofFileProblem $file $pins[$n]
-            if ($problem) { Stop-Refused "the staged $problem. Nothing was installed." }
-            $files += $file
-        }
-        $result.SpoofInstall = $files
-    }
-    return $result
-}
-
-# Printed before the MFG-Unlocker download; the install goes on without a question.
-function Write-MfgNotice([string]$Game) {
-    $v = $script:SfgMfgPin.Version
-    Say ('This PC has RTX 40 GPUs only. NVIDIA allows DLSS Frame Generation 2X on RTX 40 and enables 3X/4X only on ' +
-        'RTX 50. MFG-Unlocker lifts that limit; the installer now downloads it and puts it into the sotf-dlssg folder:')
-    Write-Host "  - What: MFG-Unlocker $v, the file MFGUnlocker.dll of the release asset $(Get-MfgAsset) of"
-    Write-Host "    https://github.com/$($script:SfgMfgRepository) (tag $(Get-MfgTag)), checked against its pinned SHA-256 before"
-    Write-Host "    anything is installed. It goes into $(Join-Path $Game $script:SfgMfgRel), not next to acs.exe;"
-    Write-Host '    the bridge loads it.'
-    Write-Host '  - Who: a third-party project by dashdogy. It is not part of sotf-dlssg and not an NVIDIA project.'
-    Write-Host '  - License: its code is under the MIT license; it also contains data derived from Intel XeSS, which'
-    Write-Host '    stays under Intel''s terms.'
-    Write-Host '  - NVIDIA: it lifts NVIDIA''s restriction of multi frame generation (3X/4X) to RTX 50. That circumvents'
-    Write-Host '    a technical limitation, which section 4.d of the NVIDIA RTX SDKs License forbids, and you are that'
-    Write-Host '    license''s licensee.'
-    Write-Host '  - How: it patches NVIDIA''s DLSS-G code (sl.dlss_g.dll, nvngx_dlssg.dll) in memory while the game runs;'
-    Write-Host '    no file on disk is changed.'
-    Write-Host '  - Its own menu (Backspace) should stay on "Follow game", so that the 2X/3X/4X buttons of the sotf-dlssg'
-    Write-Host '    window decide.'
-    Write-Host '  - The game may take longer to load with it.'
-    Write-Host '  - To install without it: install.bat -NoMfgUnlocker (that also removes it again). mfg_unlocker=0 in'
-    Write-Host "    $(Join-Path $Game "$($script:SfgDataDirName)\sotf-dlssg.ini") keeps it from loading."
-}
-
-# The SHA-256 of the MFG-Unlocker copy an earlier install put into
-# sotf-dlssg\mfg, as its manifest records it; $null when there is none.
-function Get-RecordedMfgHash([string]$Game) {
-    $path = Join-Path $Game "$($script:SfgDataDirName)\install\dev-manifest.json"
+# The manifest of an earlier install, or $null.
+function Get-EarlierManifest([string]$Game) {
+    $path = Join-Path $Game $script:SfgManifestRel
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
-    try { $m = Read-Manifest $path } catch { return $null }
-    if (-not $m.PSObject.Properties['mfgUnlocker'] -or -not $m.mfgUnlocker) { return $null }
-    $rec = @($m.mfgUnlocker.files | Where-Object { [string]$_.path -ieq $script:SfgMfgRel -and [string]$_.origin -eq 'installed' })
+    try { return Read-Manifest $path } catch { return $null }
+}
+
+# The hash an earlier install recorded for a file ($Rel), or $null.
+function Get-RecordedHash($Manifest, [string]$Rel) {
+    if (-not $Manifest) { return $null }
+    $rec = @($Manifest.files | Where-Object { [string]$_.path -ieq $Rel })
     if ($rec.Count -ne 1) { return $null }
     return [string]$rec[0].sha256
 }
 
-# Step 3b: the dev-install.ps1 arguments for MFG-Unlocker. MfgRemove takes
-# out the copy an earlier install put there; a failed download is a warning.
-function Get-MfgInstallArgs([string]$Game) {
-    $none = @{}
+# ---------------------------------------------------------------------------
+# Step 2: Streamline
+
+# The installed Streamline of an earlier install, copied into $To and checked
+# there like a download: the folder to install from, or why it cannot be used.
+# The copy keeps dev-install.ps1 from reading and writing the same files.
+function Copy-InstalledStreamline([string]$Game, [string]$To) {
+    if (Test-Path -LiteralPath $To) { Remove-Item -LiteralPath $To -Recurse -Force }
+    $from = Join-Path (Join-Path $Game $script:SfgDataDirName) $script:SfgSlDirName
+    $problem = Get-StreamlineRuntimeProblem $from
+    if (-not $problem) {
+        New-Item -ItemType Directory -Path $To -Force | Out-Null
+        foreach ($name in $script:SfgSlRuntimeSha256.Keys) { Copy-Item -LiteralPath (Join-Path $from $name) -Destination (Join-Path $To $name) }
+        $problem = Get-StreamlineRuntimeProblem $To
+    }
+    if ($problem -and (Test-Path -LiteralPath $To)) { Remove-Item -LiteralPath $To -Recurse -Force }
+    return [pscustomobject]@{ From = $from; Problem = $problem }
+}
+
+# The folder to install Streamline from, after a download when it is needed.
+function Get-StreamlineFolder([string]$Game) {
+    $v = $script:SfgSlVersion
+    $copy = Join-Path $depsDir "streamline-$v-installed"
+    $installed = Copy-InstalledStreamline $Game $copy
+    if (-not $installed.Problem) {
+        $script:temporaryStreamline = $copy
+        Say "Streamline $v is already installed and intact; not downloaded again."
+        return $copy
+    }
+    if (Test-Path -LiteralPath $installed.From -PathType Container) {
+        Say "the installed Streamline $v cannot be used again ($($installed.Problem)), so it is downloaded again."
+    }
+    Say "getting NVIDIA Streamline $v from github.com/NVIDIA-RTX/Streamline (276 MB; this can take several minutes and shows no progress)"
+    & (Join-Path $scripts 'fetch-deps.ps1') -Only Streamline -DepsDir $depsDir -LocalDir $packageRoot -FailDownloads:$FailDownloads | Out-Host
+    if ($LASTEXITCODE -ne 0) { Stop-Refused 'getting Streamline failed (see above). Nothing was installed.' }
+    return Join-Path $depsDir "streamline-$v\bin\x64"
+}
+
+# ---------------------------------------------------------------------------
+# Step 3: the add-ons for RTX 20/30 and RTX 40
+
+# Printed before the download; the install goes on without a question.
+function Write-SpoofNotice([string]$Game, [string]$Class) {
+    $v = $script:SfgSpoofVersion
+    Say ("this PC has an $Class GPU. NVIDIA allows DLSS Frame Generation only on RTX 40 and newer; on yours it runs through " +
+        'dlssg_for_sm86, which the installer now downloads:')
+    Write-Host "  - What: dlssg_for_sm86 $v, the files version.dll and dlssg_sm86.ini of commit $($script:SfgSpoofCommit)"
+    Write-Host "    of https://github.com/$($script:SfgSpoofRepository), checked against pinned hashes before anything is installed."
+    Write-Host '  - Who: a third-party project by sdli1995, with Coldwood1026''s RTX 20 work. It is not part of sotf-dlssg and'
+    Write-Host '    not NVIDIA software.'
+    Write-Host '  - License: the repository has no LICENSE file; its README says the source is GPLv3, but no source is published.'
+    Write-Host '  - NVIDIA: it embeds NVIDIA''s nvngx_dlssg.dll, which is not relicensed. Running it on RTX 20 or RTX 30'
+    Write-Host '    circumvents a technical limitation, which section 4.d of the NVIDIA RTX SDKs License forbids, and you are'
+    Write-Host '    that license''s licensee.'
+    Write-Host '  - Risk: it runs inside the game and changes the GPU architecture that NVIDIA''s driver interface reports to it.'
+    Write-Host "    If the game misbehaves, $(Get-InstalledTool $Game 'uninstall.bat') removes it again."
+    Write-Host '  - To install without it: install.bat -NoSpoof'
+}
+
+# The dev-install.ps1 arguments for dlssg_for_sm86. Refuses when a download
+# fails or does not match: without it, frame generation cannot run on such a GPU.
+function Get-SpoofInstallArgs([string]$Game, $Nvidia, $Manifest) {
+    $remove = @{ SpoofRemove = $true }
+    $dllRel = Get-SpoofRel 'version.dll'
+    $recorded = Get-RecordedHash $Manifest $dllRel
+    $removed = if ($recorded) { ' The copy an earlier install put there is removed.' } else { '' }
+    if ($NoSpoof) {
+        Say "dlssg_for_sm86: skipped (-NoSpoof).$removed"
+        return $remove
+    }
+    if (@($Nvidia | Where-Object { $_.Arch -eq 'Ada' -or $_.Arch -eq 'Blackwell' }).Count -gt 0) {
+        Say "RTX 40 or RTX 50: DLSS Frame Generation runs on it natively, so dlssg_for_sm86 is not needed.$removed"
+        return $remove
+    }
+    $sm86 = @($Nvidia | Where-Object { $_.SpoofGpu -eq 'AmpereSm86' })
+    $rtx20 = @($Nvidia | Where-Object { $_.SpoofGpu -eq 'TuringRtx' })
+    if ($sm86.Count -eq 0 -and $rtx20.Count -eq 0) {
+        $unnamed = @($Nvidia | Where-Object { Test-TuringTensorIdWithoutRtxName $_ })
+        if ($unnamed.Count -gt 0) {
+            Say ("WARNING: Windows calls this GPU `"$($unnamed[0].Name)`" (PCI $($unnamed[0].Id)), which does not say RTX. If it is an RTX 20, " +
+                'install the NVIDIA driver (R580 or newer) and run install.bat again; until then frame generation does not run.')
+        } else {
+            Say ('WARNING: this GPU cannot run DLSS Frame Generation: it needs an RTX 20, 30, 40 or 50 (or an RTX 2050). GTX, MX and ' +
+                'T-series cards have no DLSS. sotf-dlssg is installed anyway; the game then runs as it does without it.')
+        }
+        return $remove
+    }
+    $class = if ($sm86.Count -gt 0) { 'RTX 30 or RTX 2050' } else { 'RTX 20' }
+
+    $what = "$($script:SfgSpoofProject) $($script:SfgSpoofVersion)"
+    $pins = Get-SpoofPins $SpoofPins
+    $dll = Join-Path $Game $dllRel
+    $dllThere = Test-Path -LiteralPath $dll -PathType Leaf
+    # Next to the exe, version.dll may be another program's, such as RedLoader's.
+    if (-not $script:SfgSpoofRelDir -and $dllThere -and (Get-SpoofFileProblem $dll $pins['version.dll']) -and (Get-Sha256OfFile $dll) -ne $recorded) {
+        Say ("WARNING: $dll belongs to another program (the mod loader RedLoader uses that name). It was left as it is, and " +
+            "$what was not installed, so frame generation does not run on this $class GPU.")
+        return @{}
+    }
+    # Installed files that match their pins are used again; the ini may have
+    # been changed by the user, and then stays.
+    $staged = Join-Path $depsDir $script:SfgSpoofDirName
+    if ($dllThere -and -not (Get-SpoofFileProblem $dll $pins['version.dll'])) {
+        New-Item -ItemType Directory -Path $staged -Force | Out-Null
+        Copy-Item -LiteralPath $dll -Destination (Join-Path $staged 'version.dll') -Force
+    }
+    $ini = Join-Path $Game (Get-SpoofRel 'dlssg_sm86.ini')
+    if ((Test-Path -LiteralPath $ini -PathType Leaf) -and -not (Get-SpoofFileProblem $ini $pins['dlssg_sm86.ini'])) {
+        New-Item -ItemType Directory -Path $staged -Force | Out-Null
+        Copy-Item -LiteralPath $ini -Destination (Join-Path $staged 'dlssg_sm86.ini') -Force
+    }
+    $missing = @($script:SfgSpoofNames | Where-Object { Get-SpoofFileProblem (Join-Path $staged $_) $pins[$_] })
+    if ($missing.Count -eq 0) {
+        Say "$what is already here and intact; not downloaded again."
+    } else {
+        Write-SpoofNotice $Game $class
+        $fetchArgs = @{ Only = 'Spoof'; SpoofFiles = $missing; DepsDir = $depsDir; LocalDir = $packageRoot; FailDownloads = $FailDownloads }
+        if ($SpoofSourceDir) { $fetchArgs.SpoofSourceDir = $SpoofSourceDir }
+        if ($SpoofPins) { $fetchArgs.SpoofPins = $SpoofPins }
+        & (Join-Path $scripts 'fetch-deps.ps1') @fetchArgs | Out-Host
+        if ($LASTEXITCODE -ne 0) { Stop-Refused "getting $what failed (see above). Nothing was installed." }
+    }
+    $files = @()
+    foreach ($n in $script:SfgSpoofNames) {
+        $file = Join-Path $staged $n
+        $problem = Get-SpoofFileProblem $file $pins[$n]
+        if ($problem) { Stop-Refused "the downloaded $problem. Nothing was installed." }
+        $files += $file
+    }
+    return @{ SpoofInstall = $files }
+}
+
+# Printed before the download; the install goes on without a question.
+function Write-MfgNotice([string]$Game) {
+    $v = $script:SfgMfgPin.Version
+    Say ('every NVIDIA GPU of this PC is an RTX 40. NVIDIA allows DLSS Frame Generation 2X there and 3X/4X only on RTX 50. ' +
+        'MFG-Unlocker lifts that limit; the installer now downloads it:')
+    Write-Host "  - What: MFG-Unlocker $v, the file MFGUnlocker.dll of the release asset $(Get-MfgAsset) of"
+    Write-Host "    https://github.com/$($script:SfgMfgRepository), checked against its pinned SHA-256. It goes into"
+    Write-Host "    $(Join-Path $Game (Get-MfgRel)); sotf-dlssg loads it from there."
+    Write-Host '  - Who: a third-party project by dashdogy. It is not part of sotf-dlssg and not an NVIDIA project.'
+    Write-Host '  - License: its code is under the MIT license; it also contains data derived from Intel XeSS, which stays'
+    Write-Host '    under Intel''s terms.'
+    Write-Host '  - NVIDIA: lifting the restriction of 3X/4X to RTX 50 circumvents a technical limitation, which section 4.d'
+    Write-Host '    of the NVIDIA RTX SDKs License forbids, and you are that license''s licensee.'
+    Write-Host '  - How: it changes NVIDIA''s DLSS-G code in memory while the game runs; no file on disk is changed.'
+    Write-Host '  - Its own menu (Backspace) should stay on "Follow game", so that sotf-dlssg''s setting decides.'
+    Write-Host '  - To install without it: install.bat -NoMfgUnlocker'
+}
+
+# The dev-install.ps1 arguments for MFG-Unlocker. A failed download is only a
+# warning: frame generation then runs at 2X.
+function Get-MfgInstallArgs([string]$Game, $Nvidia, $Manifest) {
     $remove = @{ MfgRemove = $true }
-    $recorded = Get-RecordedMfgHash $Game
-    $ours = if ($recorded) { $remove } else { $none }
-    $removed = if ($recorded) { ' The copy an earlier install put into sotf-dlssg\mfg is removed.' } else { '' }
+    $recorded = Get-RecordedHash $Manifest (Get-MfgRel)
+    $removed = if ($recorded) { ' The copy an earlier install put there is removed.' } else { '' }
     if ($NoMfgUnlocker) {
         Say "MFG-Unlocker: skipped (-NoMfgUnlocker).$removed"
         return $remove
     }
-    try {
-        $adapters = @(Get-GpuAdapters $GpuDeviceIds)
-    } catch {
-        if (Test-IsRefusal $_) { throw }
-        Say "WARNING: the GPUs could not be read ($($_.Exception.Message)), so MFG-Unlocker is not installed. On an RTX 40, run install.bat again."
-        return $none
-    }
-    $nvidia = @($adapters | Where-Object { $_.VendorId -eq $script:SfgNvidiaVendorId })
-    $ada = @($nvidia | Where-Object { $_.Arch -eq 'Ada' })
-    if ($nvidia.Count -eq 0 -or $ada.Count -ne $nvidia.Count) {
-        if ($nvidia.Count -eq 0) {
-            $why = 'there is no NVIDIA GPU'
-        } elseif ($ada.Count -eq 0 -and @($nvidia | Where-Object { $_.Arch -eq 'Blackwell' }).Count -eq $nvidia.Count) {
-            $why = 'RTX 50 runs 3X/4X natively, so it is not needed'
-        } elseif ($ada.Count -gt 0) {
-            $others = @($nvidia | Where-Object { $_.Arch -ne 'Ada' } | ForEach-Object { "$($_.Id) $(Get-GpuArchText $_)" })
-            $why = "it is installed only when every NVIDIA GPU is an RTX 40, and this PC also has $($others -join ', ')"
-        } else {
-            $why = 'it is for PCs whose NVIDIA GPUs are all RTX 40'
-        }
-        Say "MFG-Unlocker: not installed ($why).$removed"
-        return $ours
-    }
-    # Never next to dlssg_for_sm86 (a PC whose RTX 30 was swapped for an RTX 40).
-    $rootVersion = Join-Path $Game 'version.dll'
-    if ((Test-Path -LiteralPath $rootVersion -PathType Leaf) -and -not (Get-SpoofFileProblem $rootVersion (Get-SpoofPins $SpoofPins)['version.dll'])) {
-        Say ("WARNING: $rootVersion is dlssg_for_sm86, which is for RTX 30 and RTX 20, and only one of the two may run, so MFG-Unlocker " +
-            'is not installed. If this PC has no RTX 30 or RTX 20 any more, remove version.dll and dlssg_sm86.ini from the game folder ' +
-            "(the uninstaller removes them when this installer put them there), then run install.bat again.$removed")
-        return $ours
+    $ada = @($Nvidia | Where-Object { $_.Arch -eq 'Ada' })
+    if ($ada.Count -ne $Nvidia.Count) {
+        if ($ada.Count -gt 0) { Say "MFG-Unlocker: not installed; it needs a PC whose NVIDIA GPUs are all RTX 40.$removed" }
+        elseif ($recorded) { Say "MFG-Unlocker: not needed on this GPU.$removed" }
+        return $remove
     }
     $user = @(Find-UserMfgCopies $Game)
     if ($user.Count -gt 0) {
-        Say ("WARNING: MFG-Unlocker is already in the game folder outside sotf-dlssg ($($user -join ', ')). It was left untouched, " +
-            "and sotf-dlssg does not install its own copy next to it: only one copy may run.$removed")
-        return $ours
-    }
-    # Another mod's version.dll (neither dlssg_for_sm86 nor MFG-Unlocker):
-    # Windows 10 loads it with acs.exe, and the bridge then takes it for a
-    # spoof and never loads MFG-Unlocker next to it. Windows 11 25H2 binds
-    # System32's version.dll instead, so ours is installed anyway.
-    if (Test-Path -LiteralPath $rootVersion -PathType Leaf) {
-        Say ("WARNING: $rootVersion is another mod's version.dll (SHA-256 $(Get-Sha256OfFile $rootVersion)); it is left " +
-            'untouched. When Windows loads it with the game (Windows 10 does), the bridge takes it for a dlssg_for_sm86 ' +
-            'build and does not load MFG-Unlocker next to it, so frame generation stays at 2X; bridge.log says so. Remove ' +
-            'that version.dll if you do not need it.')
+        Say ("WARNING: you already have MFG-Unlocker in the game folder ($($user -join ', ')). It was left as it is, and sotf-dlssg " +
+            "does not add its own copy, because only one may run.$removed")
+        return $remove
     }
     $what = "$($script:SfgMfgProject) $($script:SfgMfgPin.Version)"
     $pins = Get-MfgPins $MfgPins
-    $target = Join-Path $Game $script:SfgMfgRel
+    $target = Join-Path $Game (Get-MfgRel)
     $staged = Join-Path (Join-Path $depsDir (Get-MfgStageDirName)) $script:SfgMfgZipDll
-    if (Test-Path -LiteralPath $target -PathType Leaf) {
-        $hash = Get-Sha256OfFile $target
-        if ($hash -eq $pins.DllSha256) {
-            # Installed from there again: dev-install.ps1 sees the same file and rewrites nothing.
-            New-Item -ItemType Directory -Path (Split-Path -Parent $staged) -Force | Out-Null
-            Copy-Item -LiteralPath $target -Destination $staged -Force
-            if ((Get-Sha256OfFile $staged) -eq $pins.DllSha256) {
-                Say "$what is already installed and verified ($target); not downloaded again."
-                return @{ MfgInstall = $staged }
-            }
-        } elseif ($hash -ne $recorded) {
-            Say ("WARNING: $target (SHA-256 $hash) is neither the pinned $what nor the copy an earlier install put there. It " +
-                'was left untouched, and MFG-Unlocker was not installed; the bridge loads only the pinned copy. To get it, ' +
-                'delete that file and run install.bat again.')
-            return $none
-        }
+    if ((Test-Path -LiteralPath $target -PathType Leaf) -and (Get-Sha256OfFile $target) -eq $pins.DllSha256) {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $staged) -Force | Out-Null
+        Copy-Item -LiteralPath $target -Destination $staged -Force
+        Say "$what is already here and intact; not downloaded again."
+    } else {
+        Write-MfgNotice $Game
+        $fetchArgs = @{ Only = 'Mfg'; DepsDir = $depsDir; LocalDir = $packageRoot; FailDownloads = $FailDownloads }
+        if ($MfgSourceDir) { $fetchArgs.MfgSourceDir = $MfgSourceDir }
+        if ($MfgPins) { $fetchArgs.MfgPins = $MfgPins }
+        & (Join-Path $scripts 'fetch-deps.ps1') @fetchArgs | Out-Host
     }
-    Write-MfgNotice $Game
-    $fetchArgs = @{ Only = 'Mfg'; DepsDir = $depsDir; LocalDir = $packageRoot; FailDownloads = $FailDownloads }
-    if ($MfgSourceDir) { $fetchArgs.MfgSourceDir = $MfgSourceDir }
-    if ($MfgPins) { $fetchArgs.MfgPins = $MfgPins }
-    & (Join-Path $scripts 'fetch-deps.ps1') @fetchArgs
-    $fetched = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $staged -PathType Leaf) -and (Get-Sha256OfFile $staged) -eq $pins.DllSha256
-    if (-not $fetched) {
-        Say ("WARNING: getting $what failed (see above), so it is not installed, and frame generation stays at 2X on this " +
-            'RTX 40. Everything else is installed; run install.bat again later to try once more.')
-        if ($recorded -and (Test-Path -LiteralPath $target -PathType Leaf) -and (Get-Sha256OfFile $target) -eq $recorded) {
-            Say 'The copy an earlier install put into sotf-dlssg\mfg is not the pinned one any more and is removed.'
-            return $remove
-        }
-        return $none
+    if (-not (Test-Path -LiteralPath $staged -PathType Leaf) -or (Get-Sha256OfFile $staged) -ne $pins.DllSha256) {
+        Say ("WARNING: getting $what failed (see above), so it is not installed, and frame generation runs at 2X on this RTX 40. " +
+            'Everything else is installed; run install.bat again later to try once more.')
+        return $remove
     }
     return @{ MfgInstall = $staged }
 }
 
-# The manifest's record of the change (driverProfile): the helper, profile,
-# acs.exe and setting of $From (the helper's off or status result), the
-# profile's own value before the change, and the value written.
+# ---------------------------------------------------------------------------
+# Step 5: NVIDIA Smooth Motion
+
+# The manifest's record of the change (driverProfile): what the uninstaller
+# needs to put the profile's own value back.
 function New-SmoothMotionRecord($From, $Before, [long]$Written) {
     return [ordered]@{
         tool       = [string]$From.tool
@@ -578,195 +358,168 @@ function Save-SmoothMotionRecord([string]$ManifestPath, $Record) {
     }
 }
 
-# Printed before the helper turns Smooth Motion off; then Windows asks.
-function Write-SmoothMotionNotice($Status) {
-    Say ('NVIDIA Smooth Motion is the driver''s own frame generation; it takes over the game''s window and frame ' +
-        'generation cannot run on top of it, even when the NVIDIA App shows it off. sotf-dlssg turns it off for Assetto ' +
-        "Corsa only (driver profile setting $($script:SfgSmoothMotionSettingId), DX11 bit) and restores it on " +
-        'uninstall. install.bat -KeepSmoothMotion skips this.')
-    $from = if ($Status.app -and $Status.app.present) { Format-SmoothMotionValue $Status.app } else {
-        $effective = Format-SmoothMotionValue ([pscustomobject]@{ present = $true; value = $Status.effective })
-        $origin = if ([string]$Status.source -eq 'global') { 'from the global profile' } else { 'the driver''s default' }
-        "not set (in effect: $effective, $origin)"
+$byHand = ('To turn it off by hand: in NVIDIA Profile Inspector, open the profile "' + $script:SfgDriverProfileName + '", set "Smooth Motion - ' +
+    'Enabled APIs" (' + $script:SfgSmoothMotionSettingId + ') to 5 and click Apply changes')
+
+# Whether to change the driver profile: -SmoothMotion Off, or a yes to the
+# question. A session that cannot be asked changes nothing.
+function Confirm-SmoothMotionOff($Status) {
+    $g = $script:SfgGameName
+    Say ("NVIDIA Smooth Motion is the NVIDIA driver's own frame generation. It can take over the game's window, even when the NVIDIA App " +
+        'shows it off, and DLSS Frame Generation cannot run together with it.')
+    $now = if ($Status.app -and $Status.app.present) { Format-SmoothMotionValue $Status.app } else {
+        "not set, in effect $(Format-SmoothMotionValue ([pscustomobject]@{ present = $true; value = $Status.effective }))"
     }
-    Write-Host ("  `"$($Status.profile)`" profile, Smooth Motion - Enabled APIs: $from -> " +
-        "$(Format-SmoothMotionValue ([pscustomobject]@{ present = $true; value = $Status.plan.value }))")
-    $uac = Get-UacNote (Test-IsAdministrator) '  Windows now asks for administrator rights for this one change (the NVIDIA driver settings are protected).'
-    if ($uac) { Write-Host $uac }
+    Write-Host "  The installer can turn it off for $g only: in the driver profile `"$($Status.profile)`", the setting"
+    Write-Host ("  Smooth Motion - Enabled APIs ($($script:SfgSmoothMotionSettingId)) goes from $now to " +
+        "$(Format-SmoothMotionValue ([pscustomobject]@{ present = $true; value = $Status.plan.value })).")
+    Write-Host '  Other games keep their settings, and the uninstaller puts the old value back.'
+    if ($SmoothMotion -eq 'Off') { return $true }
+    if (-not (Test-ConsoleInput)) {
+        Say ("WARNING: NVIDIA Smooth Motion was not turned off: this session cannot be asked. Run install.bat -SmoothMotion Off to do it " +
+            "without the question. $byHand.")
+        return $false
+    }
+    if (Read-Confirmation "  Turn NVIDIA Smooth Motion off for $g`?") { return $true }
+    Say "NVIDIA Smooth Motion stays as it is. If frame generation does not start, run install.bat again and answer yes. $byHand."
+    return $false
 }
 
-# Step 5 (see the description). Never throws and never fails the install:
-# every problem is a warning.
-function Invoke-SmoothMotionStep([string]$Game) {
-    $manifestPath = Join-Path $Game "$($script:SfgDataDirName)\install\dev-manifest.json"
-    $manifest = $null
-    try { $manifest = Read-Manifest $manifestPath } catch { }
-    $earlier = Get-ManifestDriverProfile $manifest
-    if ($KeepSmoothMotion) {
+# Never throws and never fails the install: every problem is a warning.
+function Invoke-SmoothMotionStep([string]$Game, $Adapters) {
+    $manifestPath = Join-Path $Game $script:SfgManifestRel
+    $earlier = Get-ManifestDriverProfile (Get-EarlierManifest $Game)
+    if ($SmoothMotion -eq 'Keep') {
         $kept = if ($earlier) { ' The change an earlier install made stays recorded; uninstall.bat restores it.' } else { '' }
-        Say "NVIDIA Smooth Motion: skipped (-KeepSmoothMotion); the driver profile is not changed.$kept"
+        Say "NVIDIA Smooth Motion: the driver profile is left alone (-SmoothMotion Keep).$kept"
         return
     }
-    try {
-        $adapters = @(Get-GpuAdapters $GpuDeviceIds)
-    } catch {
-        Say "WARNING: the GPUs could not be read ($($_.Exception.Message)), so NVIDIA Smooth Motion was not checked. On an RTX 40 or RTX 50, run install.bat again."
-        return
-    }
-    if (-not (Test-SmoothMotionGpu $adapters)) {
-        if (-not $SmoothMotionAnyGpu) {
-            Say 'NVIDIA Smooth Motion: not checked; it runs only on RTX 40 and RTX 50, and this PC has neither.'
-            return
-        }
-        Say 'NVIDIA Smooth Motion: developer test (-SmoothMotionAnyGpu): the driver profile is changed although this PC has no RTX 40 or RTX 50.'
-    }
-    $helper = if ($DrsHelper) { $DrsHelper } else { Join-Path $Game "$($script:SfgDataDirName)\$($script:SfgDrsHelperName)" }
-    if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) {
-        Say "WARNING: NVIDIA Smooth Motion was not checked: the driver-profile helper $helper is missing."
-        return
-    }
-    $acs = Join-Path $Game $script:SfgGameExe
+    if (-not (Test-SmoothMotionGpu $Adapters) -and -not $SmoothMotionAnyGpu) { return }
+    $helper = if ($DrsHelper) { $DrsHelper } else { Get-InstalledTool $Game $script:SfgDrsHelperName }
+    $exe = Join-Path $Game $script:SfgGameExe
     $work = $null
     try {
         $work = New-DrsWorkDir
         $statusJson = Join-Path $work 'status.json'
-        $run = Invoke-DrsHelper $helper @('smooth-motion', 'status', '--exe', $acs, '--json', $statusJson) $work
+        $run = Invoke-DrsHelper $helper @('smooth-motion', 'status', '--exe', $exe, '--json', $statusJson) $work
         $status = Read-DrsJson $statusJson
-        if ($run.Code -eq $script:SfgDrsExit.ForeignProfile) {
-            # Another game's predefined profile holds acs.exe (review finding
-            # A-1): the helper leaves it alone and says how to change it by hand.
-            foreach ($line in $run.Log) { Write-Host "  $line" }
-            Say ("WARNING: NVIDIA Smooth Motion was not turned off: $(Get-DrsExitText $run.Code $acs) (see above for why, and for " +
-                'the steps by hand). The rest of the install stays.')
-            return
-        }
-        if ($run.Code -eq $script:SfgDrsExit.NoProfile) {
-            # Read, but there is nothing to change (review finding A-5).
-            foreach ($line in $run.Log) { Write-Host "  $line" }
-            Say ("WARNING: NVIDIA Smooth Motion was not turned off: $(Get-DrsExitText $run.Code $acs), and sotf-dlssg changes only the " +
-                'game''s own profile. If frame generation does not start, the SOTF DLSS-G window names Smooth Motion; the README has the manual steps.')
-            return
-        }
         if ($run.Code -ne $script:SfgDrsExit.Ok -or -not $status) {
             foreach ($line in $run.Log) { Write-Host "  $line" }
-            Say "WARNING: NVIDIA Smooth Motion was not checked: $(Get-DrsExitText $run.Code $acs) (see above). If frame generation does not start, the SOTF DLSS-G window names Smooth Motion; the README has the manual steps."
+            Say "WARNING: NVIDIA Smooth Motion was not turned off: $(Get-DrsExitText $run.Code $exe). $byHand."
             return
         }
         if ($status.plan.action -ne 'write') {
-            $now = if ($status.app -and $status.app.present) { "$(Format-SmoothMotionValue $status.app) in the `"$($status.profile)`" profile" } else {
-                "$(Format-SmoothMotionValue ([pscustomobject]@{ present = $true; value = $status.effective })) from the $($status.source) profile"
-            }
             if ($earlier -and $status.app -and $status.app.present -and [long]$status.app.value -eq [long]$earlier.written -and
                 [string]$status.profile -eq [string]$earlier.profile) {
-                Say "NVIDIA Smooth Motion: off for Assetto Corsa since an earlier install (Smooth Motion - Enabled APIs $now); uninstall.bat restores it."
+                Say 'NVIDIA Smooth Motion: off for this game since an earlier install; uninstall.bat restores it.'
                 return
             }
             if ($earlier) {
                 Set-ManifestDriverProfile $manifestPath $null
-                Say 'NVIDIA Smooth Motion: the setting an earlier install wrote was changed since; its record is dropped, and the uninstall leaves the driver profile alone.'
+                Say 'NVIDIA Smooth Motion: the setting an earlier install wrote was changed since, so the uninstaller will leave it alone.'
             }
-            Say "NVIDIA Smooth Motion: already kept away from Assetto Corsa (Smooth Motion - Enabled APIs $now, without DX11); nothing to change."
+            Say 'NVIDIA Smooth Motion: already off for this game; nothing to change.'
             return
         }
-        Write-SmoothMotionNotice $status
+        if (-not (Confirm-SmoothMotionOff $status)) { return }
+        $uac = Get-UacNote (Test-IsAdministrator) '  Windows now asks for administrator rights for this one change: the NVIDIA driver settings are protected.'
+        if ($uac) { Write-Host $uac }
         $offJson = Join-Path $work 'off.json'
         try {
-            $run = Invoke-DrsHelper $helper @('smooth-motion', 'off', '--exe', $acs, '--json', $offJson) $work -Elevate -NoElevate:$NoElevate -DeclineUac:$DrsDeclineUac
+            $run = Invoke-DrsHelper $helper @('smooth-motion', 'off', '--exe', $exe, '--json', $offJson) $work -Elevate -NoElevate:$NoElevate -DeclineUac:$DrsDeclineUac
         } catch {
-            Say ("WARNING: NVIDIA Smooth Motion was not turned off: $(Get-DrsStartFailure $_). The rest of the install stays. " +
-                'If frame generation does not start, run install.bat again and confirm the prompt, or turn it off by hand (see the README).')
+            Say ("WARNING: NVIDIA Smooth Motion was not turned off: $(Get-DrsStartFailure $_). Everything else is installed. If frame " +
+                "generation does not start, run install.bat again and confirm the prompt. $byHand.")
             return
         }
         foreach ($line in $run.Log) { Write-Host "  $line" }
         $rec = Read-DrsJson $offJson
+        $record = $null
         if ($run.Code -eq $script:SfgDrsExit.Ok -and $rec -and [string]$rec.result -eq 'written') {
             $record = New-SmoothMotionRecord $rec $rec.before ([long]$rec.written)
-            if (-not (Save-SmoothMotionRecord $manifestPath $record)) { return }
-            Say ("NVIDIA Smooth Motion: turned off for Assetto Corsa (`"$($record.profile)`" profile, Smooth Motion - Enabled APIs " +
-                "$(Format-SmoothMotionValue $rec.before) -> $([long]$rec.written)). uninstall.bat restores it.")
-            return
-        }
-        if ($run.Code -eq $script:SfgDrsExit.Ok -and $rec -and [string]$rec.result -eq 'unchanged') {
-            Say 'NVIDIA Smooth Motion: already kept away from Assetto Corsa; nothing to change.'
-            return
-        }
-        if ($run.Code -ne $script:SfgDrsExit.Ok) {
-            # Review finding A-3: off can fail after it saved the change (its
-            # read-back, or its final record file). When the profile now holds
-            # the planned value, that change is the install's: it is recorded,
-            # so that the uninstall restores it.
+        } elseif ($run.Code -ne $script:SfgDrsExit.Ok) {
+            # The change can be saved although the helper then failed (its read
+            # back, or its result file). When the profile holds the planned
+            # value now, that is our change, and the uninstaller must know it.
             $againJson = Join-Path $work 'status-again.json'
-            [void](Invoke-DrsHelper $helper @('smooth-motion', 'status', '--exe', $acs, '--json', $againJson) $work)
+            [void](Invoke-DrsHelper $helper @('smooth-motion', 'status', '--exe', $exe, '--json', $againJson) $work)
             $again = Read-DrsJson $againJson
             if ($again -and [string]$again.profile -eq [string]$status.profile -and $again.app -and $again.app.present -and
                 [long]$again.app.value -eq [long]$status.plan.value) {
                 $record = New-SmoothMotionRecord $status $status.app ([long]$status.plan.value)
-                if (-not (Save-SmoothMotionRecord $manifestPath $record)) { return }
-                Say ("NVIDIA Smooth Motion: turned off for Assetto Corsa (`"$($record.profile)`" profile, Smooth Motion - Enabled APIs " +
-                    "$(Format-SmoothMotionValue $status.app) -> $(Format-SmoothMotionValue $again.app), read back again after the helper " +
-                    "ended with exit code $($run.Code): $(Get-DrsExitText $run.Code $acs)). uninstall.bat restores it.")
-                return
             }
+        } else {
+            Say 'NVIDIA Smooth Motion: already off for this game; nothing to change.'
+            return
         }
-        Say ("WARNING: NVIDIA Smooth Motion was not turned off: $(Get-DrsExitText $run.Code $acs) (see above). The rest of the install stays. If frame " +
-            'generation does not start, the SOTF DLSS-G window names Smooth Motion; the README has the manual steps.')
+        if (-not $record) {
+            Say "WARNING: NVIDIA Smooth Motion was not turned off: $(Get-DrsExitText $run.Code $exe) (see above). Everything else is installed. $byHand."
+            return
+        }
+        if (Save-SmoothMotionRecord $manifestPath $record) {
+            Say ("NVIDIA Smooth Motion: turned off for this game (driver profile `"$($record.profile)`", " +
+                "$(Format-SmoothMotionValue $record.before) -> $(Format-SmoothMotionValue ([pscustomobject]@{ present = $true; value = $record.written }))). " +
+                'uninstall.bat puts it back.')
+        }
     } catch {
-        Say "WARNING: NVIDIA Smooth Motion was not checked: $($_.Exception.Message). The rest of the install stays."
+        Say "WARNING: NVIDIA Smooth Motion was not checked: $($_.Exception.Message). Everything else is installed."
     } finally {
         if ($work -and (Test-Path -LiteralPath $work)) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
 
+# ---------------------------------------------------------------------------
+
+# The game folder from the window, or $null for Cancel. Without a window (a
+# session that cannot show one) '' lets Resolve-GameDir search Steam.
+function Get-ChosenGameDir {
+    if ($NoFolderDialog) { return '' }
+    if (-not $AssumeInteractive -and -not (Test-InteractiveSession)) {
+        Say 'this session cannot show the folder window, so the game folder is the one found through Steam.'
+        return ''
+    }
+    if ($FolderPicker) {
+        $pick = { param($Title, $Initial) & $FolderPicker -Mode pick -Title $Title -Initial $Initial }
+        $warn = { param($Text) Say $Text; & $FolderPicker -Mode warn -Text $Text }
+    } else {
+        $pick = { param($Title, $Initial) Show-FolderPicker $Title $Initial }
+        $warn = { param($Text) Say $Text; Show-FolderWarning $Text }
+    }
+    $found = Find-GameDir $SteamPath
+    if ($found) {
+        Say "check the game folder in the window that opened; the one found through Steam is selected ($found)."
+    } else {
+        Say "choose the game folder in the window that opened (the folder with $($script:SfgGameExe)); it was not found through Steam."
+    }
+    return Select-GameFolder $found $pick $warn
+}
+
 $code = 1
-$reusedSl = $null
+$temporaryStreamline = $null
 try {
     Say "sotf-dlssg from $packageRoot"
-    $running = @(Get-RunningGame)
-    if ($running.Count -gt 0) {
-        Stop-Refused "$($script:SfgGameExe) is running (pid $(($running | ForEach-Object { $_.Id }) -join ', ')). Close Assetto Corsa first."
-    }
-    # Without -GameDir the user chooses the game folder in a window, before
-    # anything is changed or downloaded and before an elevated rerun, which
-    # then gets it as -GameDir. -NoFolderDialog, or a session that cannot
-    # show a window, takes the folder found through Steam, as before.
-    if (-not $GameDir -and -not $NoFolderDialog) {
-        if ($AssumeInteractive -or (Test-InteractiveSession)) {
-            if ($FolderPicker) {
-                $pick = { param($Title, $Initial) & $FolderPicker -Mode pick -Title $Title -Initial $Initial }
-                $warn = { param($Text) Say $Text; & $FolderPicker -Mode warn -Text $Text }
-            } else {
-                $pick = { param($Title, $Initial) Show-FolderPicker $Title $Initial }
-                $warn = { param($Text) Say $Text; Show-FolderWarning $Text }
-            }
-            $found = Find-AssettoCorsaDir $SteamPath
-            if ($found) {
-                Say "choose the game folder in the window that opened; the folder found through Steam is selected ($found)."
-            } else {
-                Say 'choose the game folder in the window that opened (the folder with acs.exe); Steam did not tell where the game is.'
-            }
-            $chosen = Select-GameFolder $found $pick $warn
-            if (-not $chosen) {
-                Say 'cancelled: no game folder was chosen; nothing was changed.'
-                Wait-BeforeClose
-                exit 1
-            }
-            $GameDir = $chosen
-        } else {
-            Say 'this session cannot show the folder window, so the game folder is the one found through Steam.'
+    Assert-GameClosed
+    if (-not $GameDir) {
+        $chosen = Get-ChosenGameDir
+        if ($null -eq $chosen) {
+            Say 'cancelled: no game folder was chosen; nothing was changed.'
+            Wait-BeforeClose $NoPause
+            exit 1
         }
+        $GameDir = $chosen
     }
     $game = Resolve-GameDir $GameDir $SteamPath
     Say "game folder: $game"
+    # Before the long download, and again in dev-install.ps1.
+    $foreign = Get-ForeignDxgiProblem $game
+    if ($foreign) { Stop-Refused "$foreign. Nothing was installed." }
+    if (Test-RedLoader $game) { Say 'RedLoader is installed. It and its mods stay as they are; sotf-dlssg does not use its files.' }
 
-    # A game under Program Files: start again with administrator rights, once;
-    # that window shows the result and waits for Enter.
     if (-not (Test-DirWritable $game)) {
         if ($Elevated -or (Test-IsAdministrator)) {
             Stop-Refused "Windows does not let even an administrator write into $game. Check that folder's permissions. Nothing was installed."
         }
-        if ($NoElevate) {
-            Stop-Refused "this account may not write into $game, and -NoElevate keeps the installer from starting again with administrator rights. Nothing was installed."
-        }
+        if ($NoElevate) { Stop-Refused "this account may not write into $game, and -NoElevate forbids asking for administrator rights. Nothing was installed." }
         Say "this account may not write into $game. The installer starts again with administrator rights: confirm the Windows prompt, and follow the new window."
         try {
             $code = Invoke-ElevatedScript $PSCommandPath (Get-InstallElevationArguments $PSBoundParameters $game)
@@ -777,69 +530,54 @@ try {
         exit $code
     }
 
-    # Smart App Control blocks unsigned DLLs; a blocked dxgi.dll stops the game from starting.
+    # Smart App Control blocks unsigned DLLs; with a blocked dxgi.dll the game does not start.
     $sac = $null
     try {
         $sac = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -Name 'VerifiedAndReputablePolicyState' -ErrorAction Stop).VerifiedAndReputablePolicyState
     } catch { }
     if ($sac -eq 1) {
-        Stop-Refused 'Windows Smart App Control is on. It blocks the unsigned sotf-dlssg.dll, and the game would not start. Nothing was installed.'
+        Stop-Refused 'Windows Smart App Control is on. It blocks DLLs without a paid signature, such as this one, and the game would not start. Nothing was installed.'
     } elseif ($sac -eq 2) {
-        Say "WARNING: Windows Smart App Control is in evaluation mode. If Windows switches it on later, it blocks the bridge and the game no longer starts; then run $(Get-InstalledTool $game 'uninstall.bat')."
+        Say "WARNING: Windows Smart App Control is in evaluation mode. If Windows turns it on later, the game no longer starts with sotf-dlssg; then run $(Get-InstalledTool $game 'uninstall.bat')."
     }
 
-    $licenses = @()
-    if (-not $StreamlineDir) {
-        $deps = $depsDir
-        $v = $script:SfgSlVersion
-        $reuse = Copy-InstalledStreamline $game (Join-Path $deps "streamline-$v-installed")
-        if ($reuse.Dir) {
-            $reusedSl = $reuse.Dir
-            $StreamlineDir = $reuse.Dir
-            Say "Streamline $v is already installed and verified; not downloaded again ($($reuse.From))."
-            $licenses = @($script:SfgSlRuntimeSha256.Keys | Where-Object { $_ -like '*license*' } | Sort-Object | ForEach-Object { Join-Path $reuse.From $_ })
-        } else {
-            if (Test-Path -LiteralPath $reuse.From -PathType Container) {
-                Say "the Streamline $v files in $($reuse.From) cannot be used again ($($reuse.Problem)); Streamline is downloaded again."
-            }
-            Say "NVIDIA Streamline $v goes to $deps (a download of about 276 MB from github.com/NVIDIA-RTX/Streamline the first time; this can take several minutes without progress output)"
-            & (Join-Path $scripts 'fetch-deps.ps1') -Only Streamline -DepsDir $deps -LocalDir $packageRoot -FailDownloads:$FailDownloads
-            if ($LASTEXITCODE -ne 0) { Stop-Refused 'getting Streamline failed (see above). Nothing was installed.' }
-            $slRoot = Join-Path $deps "streamline-$v"
-            $StreamlineDir = Join-Path $slRoot 'bin\x64'
-            $licenses = @(foreach ($license in @('license.txt', 'bin\x64\nvngx_dlss.license.txt', 'bin\x64\reflex.license.txt')) { Join-Path $slRoot $license })
-        }
-    } elseif (Test-Path -LiteralPath $StreamlineDir -PathType Container) {
-        $licenses = @(Get-ChildItem -LiteralPath $StreamlineDir -File -Filter '*license*' | Sort-Object Name | ForEach-Object { $_.FullName })
+    $adapters = @()
+    try {
+        $adapters = @(Get-GpuAdapters $GpuDeviceIds)
+    } catch {
+        if (Test-IsRefusal $_) { throw }
+        Stop-Refused "Windows did not say which GPU this PC has ($($_.Exception.Message)). Nothing was installed; restart the PC and run install.bat again."
     }
-    if ($licenses.Count -gt 0) {
-        Say 'The Streamline DLLs are NVIDIA software under the licenses in these files; installing them means you accept these licenses:'
-        foreach ($license in $licenses) { Write-Host "  $license" }
+    $nvidia = @($adapters | Where-Object { $_.VendorId -eq $script:SfgNvidiaVendorId })
+    foreach ($a in $nvidia) { Say "GPU: $($a.Name) (PCI $($a.Id), $(Get-GpuArchText $a))" }
+    if ($nvidia.Count -eq 0) {
+        Stop-Refused 'this PC has no NVIDIA GPU. DLSS Frame Generation needs an NVIDIA RTX 20, 30, 40 or 50. Nothing was installed.'
     }
 
-    # -AutoUpgrade: an earlier install is upgraded without questions (see 4.).
+    $manifest = Get-EarlierManifest $game
+    if (-not $StreamlineDir) { $StreamlineDir = Get-StreamlineFolder $game }
+    Say 'the Streamline DLLs are NVIDIA software; installing them means that you accept the licenses in these files:'
+    foreach ($license in @(Get-ChildItem -LiteralPath $StreamlineDir -File -Filter '*license*' | Sort-Object Name)) { Write-Host "  $($license.FullName)" }
+
     $installArgs = @{
         GameDir       = $game
-        Dll           = (Join-Path $filesDir 'sotf-dlssg.dll')
-        LuaApp        = (Join-Path $filesDir 'apps\lua\SotfDlssg')
+        Dll           = (Join-Path $filesDir $script:SfgDllName)
         StreamlineDir = $StreamlineDir
         Tools         = (Join-Path $filesDir $script:SfgDataDirName)
-        Mode          = $Mode
-        AutoUpgrade   = $true
+        DefaultConfig = (Join-Path $filesDir $script:SfgConfigName)
     }
-    $spoofArgs = Get-SpoofInstallArgs $game
-    foreach ($k in @($spoofArgs.Keys)) { $installArgs[$k] = $spoofArgs[$k] }
-    $mfgArgs = Get-MfgInstallArgs $game
-    foreach ($k in @($mfgArgs.Keys)) { $installArgs[$k] = $mfgArgs[$k] }
+    foreach ($more in @((Get-SpoofInstallArgs $game $nvidia $manifest), (Get-MfgInstallArgs $game $nvidia $manifest))) {
+        foreach ($k in @($more.Keys)) { $installArgs[$k] = $more[$k] }
+    }
     & (Join-Path $scripts 'dev-install.ps1') @installArgs
     $code = $LASTEXITCODE
     if ($code -eq 0) {
-        Invoke-SmoothMotionStep $game
-        Say 'installed. Nothing in the game folder needs this unpacked folder: it and the zip can be deleted now.'
-        Say "Start the game as usual, drive a few minutes, close it, then run $(Get-InstalledTool $game 'collect-logs.bat') and send the zip it writes next to it."
-        Say "To undo, run $(Get-InstalledTool $game 'uninstall.bat')."
+        Invoke-SmoothMotionStep $game $adapters
+        Say 'installed. The unpacked folder and the zip can be deleted now.'
+        Say "In the game, turn DLSS on in the graphics settings: frame generation needs it."
+        Say "If something goes wrong: $(Get-InstalledTool $game 'collect-logs.bat') makes a zip for a report, and $(Get-InstalledTool $game 'uninstall.bat') removes everything."
     } else {
-        Say 'nothing was installed, or it was rolled back (see the lines above).'
+        Say 'nothing was installed (see above).'
     }
 } catch {
     $code = 1
@@ -851,12 +589,9 @@ try {
     }
 } finally {
     # The copy of the installed Streamline was only the source of this run.
-    if ($reusedSl -and (Test-Path -LiteralPath $reusedSl)) {
-        Remove-Item -LiteralPath $reusedSl -Recurse -Force -ErrorAction SilentlyContinue
-        if ((Test-Path -LiteralPath $depsDir) -and @(Get-ChildItem -LiteralPath $depsDir -Force).Count -eq 0) {
-            Remove-Item -LiteralPath $depsDir -Force -ErrorAction SilentlyContinue
-        }
+    if ($temporaryStreamline -and (Test-Path -LiteralPath $temporaryStreamline)) {
+        Remove-Item -LiteralPath $temporaryStreamline -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
-Wait-BeforeClose
+Wait-BeforeClose $NoPause
 exit $code

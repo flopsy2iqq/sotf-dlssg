@@ -41,7 +41,7 @@ SOFTWARE.
    https://github.com/NVIDIA/nvapi
    Used at build time for sotf-dlssg.dll, which reads the NVIDIA driver
    profile, and for sotf-dlssg-drs.exe, the installer's driver-profile helper,
-   which changes one setting of it (NVIDIA Smooth Motion for Assetto Corsa).
+   which changes one setting of it (NVIDIA Smooth Motion for this game).
    Both load nvapi64.dll from System32 at runtime; NVAPI is not shipped.
 
 SPDX-FileCopyrightText: Copyright (c) 2024 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
@@ -68,7 +68,7 @@ DEALINGS IN THE SOFTWARE.
 -------------------------------------------------------------------------------
 3. dlss5-bridge by NIGos (adapted code)
    https://github.com/NIGos/dlss5-bridge
-   The approach for hooking CSP's NGX D3D11 DLSS entry points, the parameter
+   The approach for hooking the NGX D3D11 DLSS entry points, the parameter
    interface declaration technique and the denoiser key list were adapted in
    src/ngx_hook.cpp and src/ngx_params.h.
 
@@ -106,8 +106,9 @@ SOFTWARE.
    Not included. On RTX 30 GPUs and the RTX 2050 (Ampere SM86), and on RTX 20
    GPUs (experimental), the installer downloads version.dll and
    dlssg_sm86.ini of the pinned release 0.3.5 (commit
-   9621db573e07ed54f50c15bbb585ed9a7bdfac28) from the author's repository and
-   checks their hashes. That repository has no LICENSE file; its README says
+   9621db573e07ed54f50c15bbb585ed9a7bdfac28) from the author's repository,
+   checks their hashes and puts them into <game>\sotf-dlssg\spoof, where the
+   bridge loads version.dll. That repository has no LICENSE file; its README says
    the source is GPLv3, but no source is published. It embeds NVIDIA's
    nvngx_dlssg.dll, which is not relicensed. Using it on RTX 30 or RTX 20
    circumvents a technical limitation, which section 4.d of the NVIDIA RTX
@@ -136,4 +137,5 @@ SOFTWARE.
 7. Design references (no code copied)
    open-shaders by alandtse, https://github.com/alandtse/open-shaders
    Community Shaders, https://github.com/doodlum/skyrim-community-shaders
-   Custom Shaders Patch Lua SDK, https://github.com/ac-custom-shaders-patch/acc-lua-sdk
+   ac-dlssg by the same author, https://github.com/flopsy2iqq/ac-dlssg (GPL-3.0),
+   is the project this one started from.
