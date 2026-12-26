@@ -92,7 +92,7 @@ struct Game {
         ResetUnityHostForTest();
         ga->attached = true;
         ga->hide = ga->retype = nullptr;
-        ga->cursorVisible = ga->labelFights = ga->throwInClone = false;
+        ga->cursorVisible = ga->labelFights = ga->throwInClone = ga->localized = false;
         ga->timeScale = 1;
         ga->dlssPasses = ga->overlayPasses = ga->eventsRun = ga->clones = ga->gameSettingWrites = 0;
         CameraRing::Get().Clear();
@@ -419,6 +419,40 @@ TEST(Unity_TheRowSurvivesANewPageAndALocalisedLabel) {
     game.ga->labelFights = false;
     for (int i = 0; i < 15; ++i) game.ga->UpdatePage();
     CHECK(std::string(game.ga->RowLabel(2)).find("Frame Generation") == 0);
+}
+
+TEST(Unity_ATranslatedGameLeavesTheRowsOptionsAlone) {
+    Game game;
+    REQUIRE(game.Attempt());
+    Status(true, 3, 4);
+    game.ga->localized = true;
+    game.ga->OpenPage();
+    game.ga->UpdatePage();
+    REQUIRE(game.ga->RowCount() == 4);
+    CHECK_EQ(std::string(game.ga->RowOptions(2)), std::string("Off|2X|3X|4X"));
+    CHECK_EQ(std::string(game.ga->RowCaption(2)), std::string("3X"));
+    // The game's own row is still translated.
+    CHECK_EQ(std::string(game.ga->RowOptions(1)), std::string("Aus|Qualitaet|Ausgewogen"));
+}
+
+TEST(Unity_OptionsRenamedByTheGameAreWrittenBackInTheNextFrame) {
+    Game game;
+    game.ga->hide = "GameObjectLocalizer";  // the component cannot be removed from the copy
+    REQUIRE(game.Attempt());
+    game.ga->hide = nullptr;
+    Status(true, 2, 4);
+    game.ga->localized = true;
+    game.ga->OpenPage();
+    game.ga->UpdatePage();
+    REQUIRE(game.ga->RowCount() == 4);
+    CHECK_EQ(std::string(game.ga->RowCaption(2)), std::string("Qualitaet"));
+    game.ga->UpdatePage();
+    CHECK_EQ(std::string(game.ga->RowOptions(2)), std::string("Off|2X|3X|4X"));
+    CHECK_EQ(std::string(game.ga->RowCaption(2)), std::string("2X"));
+    CHECK_EQ(game.ga->RowValue(2), 1);
+    unsigned choice = 9;
+    bool save = false;
+    CHECK(!FgShared::Get().TakeRequest(&choice, &save));  // writing them back is no choice
 }
 
 TEST(Unity_AFailingRowGivesUpWithoutASecondDlssRow) {

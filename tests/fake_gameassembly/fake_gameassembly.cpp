@@ -92,10 +92,17 @@ struct Dropdown : UnityObject {
     std::vector<std::string> options;
     int value = 0;
     bool refreshed = false;
+    struct Label* caption = nullptr;  // shows the chosen option
 };
 struct Label : UnityObject {
     Transform* transform = nullptr;
     std::string text;
+};
+// Writes the translated names into the dropdown beside it, once, a frame
+// after it was created.
+struct Localizer : UnityObject {
+    Transform* transform = nullptr;
+    bool ran = false;
 };
 struct Option : Object {  // a row's settings object, not a Unity object
     char pad[24] = {};
@@ -146,7 +153,7 @@ std::deque<Class> g_classes;
 std::deque<Type> g_types;
 std::vector<Class*> g_top;
 std::set<Object*> g_handles;
-Class *cString, *cBoxed, *cException, *cType, *cListString, *cGameObject, *cTransform, *cDropdown, *cLabel, *cPage,
+Class *cString, *cBoxed, *cException, *cType, *cListString, *cGameObject, *cTransform, *cDropdown, *cLabel, *cLocalizer, *cPage,
     *cDlss, *cOther, *cHdCamera, *cCommandBuffer, *cContext, *cListOptions, *cObject, *cComponent;
 Page* g_page = nullptr;
 Transform* g_group = nullptr;
@@ -290,7 +297,13 @@ Transform* Clone(Transform* t, Transform* parent) {
             d->options = static_cast<Dropdown*>(o)->options;
             d->value = static_cast<Dropdown*>(o)->value;
             d->transform = c;
+            d->caption = New<Label>(cLabel);
+            d->caption->text = static_cast<Dropdown*>(o)->caption->text;
             c->go->components.push_back(d);
+        } else if (o->cls == cLocalizer) {
+            Localizer* l = New<Localizer>(cLocalizer);
+            l->transform = c;
+            c->go->components.push_back(l);
         } else {
             Label* l = New<Label>(cLabel);
             l->text = static_cast<Label*>(o)->text;
@@ -332,7 +345,14 @@ Option* NewRow(Class* cls, const char* name, const char* label, std::vector<std:
     o->dropdown = New<Dropdown>(cDropdown);
     o->dropdown->options = std::move(options);
     o->dropdown->transform = box;
+    o->dropdown->caption = New<Label>(cLabel);
+    o->dropdown->caption->text = o->dropdown->options[0];
     box->go->components.push_back(o->dropdown);
+    if (g.localized) {
+        Localizer* l = New<Localizer>(cLocalizer);
+        l->transform = box;
+        box->go->components.push_back(l);
+    }
     o->root = root->go;
     return o;
 }
@@ -355,8 +375,22 @@ void ClosePage() {
     g_group = nullptr;
     g_page = nullptr;
 }
+void Localize(Transform* t) {
+    auto& all = t->go->components;
+    for (UnityObject* o : all) {
+        if (o->cls != cLocalizer || static_cast<Localizer*>(o)->ran) continue;
+        static_cast<Localizer*>(o)->ran = true;
+        Dropdown* d = static_cast<Dropdown*>(Find(t, cDropdown));
+        const char* words[] = {"Aus", "Qualitaet", "Ausgewogen"};
+        for (size_t i = 0; i < d->options.size() && i < 3; ++i) d->options[i] = words[i];
+        d->caption->text = d->options[static_cast<size_t>(d->value)];
+    }
+    for (Transform* c : t->children) Localize(c);
+}
 void UpdatePage() {
-    if (g_page) PageUpdate(g_page, nullptr);
+    if (!g_page) return;
+    PageUpdate(g_page, nullptr);
+    Localize(g_group);
 }
 
 Transform* RowAt(int i) { return g_group->children[static_cast<size_t>(i)]; }
@@ -371,11 +405,13 @@ const char* RowOptions(int i) {
     return s.c_str();
 }
 int RowValue(int i) { return DropdownAt(i)->value; }
+const char* RowCaption(int i) { return DropdownAt(i)->caption->text.c_str(); }
 bool RowActive(int i) { return RowAt(i)->go->active; }
 void Choose(int i, int value) {
     // The game's own rows write a setting; a copied dropdown has no listener.
     if (RowAt(i)->go->name == "DlssOptionGui") ++g.gameSettingWrites;
     DropdownAt(i)->value = value;
+    DropdownAt(i)->caption->text = DropdownAt(i)->options[static_cast<size_t>(value)];
 }
 
 // ---- The renderer.
@@ -467,6 +503,7 @@ void Build() {
     cDropdown = C("TMPro", "TMP_Dropdown", cComponent);
     Class* text = C("TMPro", "TMP_Text", cComponent);
     cLabel = C("TMPro", "TextMeshProUGUI", text);
+    cLocalizer = C("UnityEngine.Localization.PropertyVariants", "GameObjectLocalizer", cComponent);
     cListString = C("System.Collections.Generic", "List`1");
     cListString->type.name = "System.Collections.Generic.List<System.String>";
     cListOptions = C("System.Collections.Generic", "List`1");
@@ -495,6 +532,15 @@ void Build() {
           ++g.clones;
           return Clone(static_cast<GameObject*>(a[0])->transform, static_cast<Transform*>(a[1]))->go;
       });
+    M(cObject, "DestroyImmediate", {"UnityEngine.Object", "System.Boolean"}, "System.Void", none);
+    M(cObject, "DestroyImmediate", {"UnityEngine.Object"}, "System.Void", [](void*, void** a) -> Object* {
+        Localizer* l = static_cast<Localizer*>(a[0]);
+        auto& all = l->transform->go->components;
+        for (size_t i = 0; i < all.size(); ++i)
+            if (all[i] == l) all.erase(all.begin() + static_cast<ptrdiff_t>(i--));
+        l->native = nullptr;
+        return nullptr;
+    });
     M(cObject, "set_name", {"System.String"}, "System.Void", [](void* s, void** a) -> Object* {
         static_cast<GameObject*>(s)->name = Narrow(static_cast<Object*>(a[0]));
         return nullptr;
@@ -560,9 +606,13 @@ void Build() {
         return nullptr;
     });
     M(cDropdown, "RefreshShownValue", {}, "System.Void", [](void* s, void**) -> Object* {
-        static_cast<Dropdown*>(s)->refreshed = true;
+        Dropdown* d = static_cast<Dropdown*>(s);
+        d->refreshed = true;
+        d->caption->text = d->options.empty() ? "" : d->options[static_cast<size_t>(d->value)];
         return nullptr;
     });
+    M(cDropdown, "get_captionText", {}, "TMPro.TMP_Text",
+      [](void* s, void**) -> Object* { return static_cast<Dropdown*>(s)->caption; });
     M(text, "get_text", {}, "System.String",
       [](void* s, void**) -> Object* { return NewString(static_cast<Label*>(s)->text); });
     M(text, "set_text", {"System.String"}, "System.Void", [](void* s, void** a) -> Object* {
@@ -596,6 +646,7 @@ FakeGa* Init() {
         g.RowLabel = RowLabel;
         g.RowOptions = RowOptions;
         g.RowValue = RowValue;
+        g.RowCaption = RowCaption;
         g.RowActive = RowActive;
         g.Choose = Choose;
         Build();

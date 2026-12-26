@@ -28,6 +28,9 @@ constexpr char kRowLabel[] = "_label";                   // TMP_Text
 constexpr char kRowValues[] = "_valueOptions";           // List<string>: only its class is used
 // The row to copy, best first.
 constexpr const char* kRowsToCopy[] = {"DlssOptionGui", "DynamicResUpscaleOptionGui"};
+// Unity's components that write the game's translated words into a row.
+constexpr const char* kLocalizers[][2] = {{"UnityEngine.Localization.PropertyVariants", "GameObjectLocalizer"},
+                                          {"UnityEngine.Localization.Components", "LocalizeStringEvent"}};
 
 constexpr char kRowName[] = "FrameGenerationOptionGui (sotf-dlssg)";
 constexpr unsigned kStatusEveryFrames = 15;
@@ -50,12 +53,16 @@ struct Names {
     const Il2CppMethod* dd_value = nullptr;
     const Il2CppMethod* dd_set = nullptr;         // SetValueWithoutNotify(int)
     const Il2CppMethod* dd_refresh = nullptr;
+    const Il2CppMethod* dd_caption = nullptr;     // get_captionText
     const Il2CppMethod* text_get = nullptr;
     const Il2CppMethod* text_set = nullptr;
     const Il2CppMethod* list_ctor = nullptr;
     const Il2CppMethod* list_add = nullptr;
     Il2CppClass* list = nullptr;                  // List<string>
     Il2CppClass* page = nullptr;
+    // Optional: without them UpdateCaption still puts the words right.
+    const Il2CppMethod* destroy = nullptr;        // Object.DestroyImmediate(Object)
+    std::vector<Il2CppClass*> localizers;
     int page_options = -1;
     int row_root = -1, row_dropdown = -1, row_label = -1;
     int native_ptr = -1;                          // UnityEngine.Object.m_CachedPtr: 0 once destroyed
@@ -100,6 +107,35 @@ bool ShowIndex(Il2CppObject* dropdown, int index, std::string* err) {
     const Il2CppApi& api = Il2CppApi::Get();
     return api.Invoke(g_names.dd_set, dropdown, {&index}, nullptr, err) &&
            api.Invoke(g_names.dd_refresh, dropdown, {}, nullptr, err);
+}
+
+// The copied row brings the components that translate the DLSS row, and they
+// would write the names of the DLSS modes over 2X, 3X and 4X.
+void RemoveLocalizers(Il2CppObject* copy) {
+    const Il2CppApi& api = Il2CppApi::Get();
+    std::string ignored;
+    for (Il2CppClass* cls : g_names.localizers) {
+        for (int i = 0; i < 8; ++i) {
+            bool inactiveToo = true;
+            Il2CppObject* found = nullptr;
+            if (!api.Invoke(g_names.go_find, copy, {api.TypeObject(cls), &inactiveToo}, &found, &ignored) ||
+                !Alive(found) || !api.Invoke(g_names.destroy, nullptr, {found}, nullptr, &ignored))
+                break;
+        }
+    }
+}
+
+// Writes the options again when the shown one is not the row's own: a
+// translation that was already under way, or a change of the language.
+bool UpdateCaption(Il2CppObject* dropdown, int value, std::string* err) {
+    const Il2CppApi& api = Il2CppApi::Get();
+    if (value < 0 || value >= static_cast<int>(g_row->options.size())) return true;
+    Il2CppObject *caption = nullptr, *text = nullptr;
+    if (!api.Invoke(g_names.dd_caption, dropdown, {}, &caption, err)) return false;
+    if (!Alive(caption)) return true;
+    if (!api.Invoke(g_names.text_get, caption, {}, &text, err)) return false;
+    if (api.StringText(text) == g_row->options[static_cast<size_t>(value)]) return true;
+    return FillDropdown(dropdown, g_row->options, err) && ShowIndex(dropdown, value, err);
 }
 
 // The row of the page to copy: its GameObject, dropdown and label.
@@ -185,6 +221,7 @@ bool CreateRow(Il2CppObject* page, std::string* err) {
         *err = "the copied row has no dropdown or no label";
         return fail();
     }
+    RemoveLocalizers(copy);
     const FgStatus status = FgShared::Get().Status();
     const std::vector<std::string> options = MenuOptions(status);
     const int shown = MenuIndex(status);
@@ -211,7 +248,9 @@ bool UpdateRow(std::string* err) {
     Il2CppObject* dropdown = g_row->dropdown.Get();
     Il2CppObject* label = g_row->label.Get();
     int value = 0;
-    if (!api.InvokeValue(g_names.dd_value, dropdown, {}, &value, sizeof(value), err)) return false;
+    if (!api.InvokeValue(g_names.dd_value, dropdown, {}, &value, sizeof(value), err) ||
+        !UpdateCaption(dropdown, value, err))
+        return false;
     if (value != g_row->shown && value >= 0 && value < static_cast<int>(g_row->options.size())) {
         g_row->shown = value;
         g_row->frames = 0;
@@ -321,9 +360,19 @@ bool Resolve(void** target, std::string* error) {
         !method(dropdown, "get_value", {}, "System.Int32", &n.dd_value) ||
         !method(dropdown, "SetValueWithoutNotify", {"System.Int32"}, "System.Void", &n.dd_set) ||
         !method(dropdown, "RefreshShownValue", {}, "System.Void", &n.dd_refresh) ||
+        !method(dropdown, "get_captionText", {}, "TMPro.TMP_Text", &n.dd_caption) ||
         !method(text, "get_text", {}, "System.String", &n.text_get) ||
         !method(text, "set_text", {"System.String"}, "System.Void", &n.text_set))
         return false;
+    std::string ignored;
+    MethodSpec destroy;
+    destroy.name = "DestroyImmediate";
+    destroy.params = {"UnityEngine.Object"};
+    destroy.returns = "System.Void";
+    n.destroy = api.FindMethod(object, destroy, &ignored);
+    for (const auto& name : kLocalizers)
+        if (Il2CppClass* c = n.destroy ? api.FindClass(name[0], name[1], nullptr, &ignored) : nullptr)
+            n.localizers.push_back(c);
     g_names = n;
     return true;
 }

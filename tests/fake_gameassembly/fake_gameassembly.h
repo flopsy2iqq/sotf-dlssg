@@ -28,6 +28,7 @@ struct FakeGa {
     float timeScale;          // UnityEngine.Time.timeScale
     bool labelFights;         // a localisation component writes the DLSS row's name back
     bool throwInClone;        // Object.Instantiate throws
+    bool localized;           // OpenPage: the dropdowns carry a component that translates their options
 
     // What ran.
     int dlssPasses;           // the original DLSS pass function
@@ -52,6 +53,7 @@ struct FakeGa {
     const char* (*RowLabel)(int row);
     const char* (*RowOptions)(int row);  // joined with '|'
     int (*RowValue)(int row);
+    const char* (*RowCaption)(int row);  // the chosen option as the player reads it
     bool (*RowActive)(int row);
     void (*Choose)(int row, int value);  // the player picks an option
 };

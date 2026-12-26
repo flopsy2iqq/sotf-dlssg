@@ -81,7 +81,7 @@ Only the player who wants more frames installs it. sotf-dlssg changes the pictur
 - Frame generation needs the game's DLSS. With FSR or without upscaling there are no motion vectors to work with.
 - It makes motion smoother, not the game faster: controls respond at the speed of the real frames. It feels best when the game already reaches about 40 to 60 fps by itself.
 - It needs video memory. When too little is free, it waits, and the log says so.
-- Exclusive fullscreen, HDR output and VR mods are not supported. Use borderless fullscreen.
+- Exclusive fullscreen, HDR output and VR mods are not supported. In the game's display settings choose **Fullscreen**: in this game that is a borderless window over the whole screen. A **Windowed** game has a frame.
 - ReShade as `dxgi.dll` cannot stay next to it, see [Troubleshooting](#troubleshooting).
 
 ## RTX 20 and 30 and dlssg_for_sm86
