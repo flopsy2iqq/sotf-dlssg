@@ -4,9 +4,6 @@
 
 It takes about 5 minutes, most of it the download.
 
-> [!WARNING]
-> In testing, no release yet.
-
 ## What you need
 
 - An **NVIDIA RTX 20, 30, 40 or 50**, or an RTX 2050. Laptops are fine. GTX, MX and T-series cards, AMD and Intel are not supported.

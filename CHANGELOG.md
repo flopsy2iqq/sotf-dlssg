@@ -4,9 +4,11 @@ All notable changes to sotf-dlssg are listed here. Versions follow
 [Semantic Versioning](https://semver.org/). The release workflow publishes the
 section of a version as its GitHub release notes.
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-26
 
-The first version. Tested in the game on an RTX 3080 at 2X, 3X and 4X, and on a laptop with an RTX 3050 Ti at 2X and 4X.
+The first version. Tested in the game on an RTX 3080 at 2X, 3X and 4X, and on a laptop with an RTX 3050 Ti at 2X and 4X. RTX 20, 40 and 50 have not been tested in this game yet.
+
+**Install:** unpack the zip, double-click `install.bat`, then set **Dynamic Resolution** to **DLSS** in the game's graphics settings and click **Apply**. Step by step: [English](https://github.com/flopsy2iqq/sotf-dlssg/blob/main/docs/INSTALL.md), [русский](https://github.com/flopsy2iqq/sotf-dlssg/blob/main/docs/INSTALL.ru.md).
 
 ### Added
 
