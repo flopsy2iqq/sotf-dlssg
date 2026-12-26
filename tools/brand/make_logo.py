@@ -1,204 +1,206 @@
 """Draws the sotf-dlssg logo and writes every image made from it.
 
-The mark: three forward-leaning frames. The solid racing-red one in front is
-the real frame; the two thinner, darker copies behind it are the generated
-frames, and together they read as speed. The geometry lives in mark_shapes()
-only, in a 512 x 512 unit box, and every output is drawn from it:
+The mark: one pine and its trail. The ember tree in front is the real frame;
+the two forest-green slices behind it are the same tree one and two steps
+earlier, the generated frames. All slanted edges share one slope (1 across,
+2 down) and all gaps look equally wide (24 units across, 22 down). The geometry
+lives in MARK only, as hand-written SVG paths in a 512 x 512 box, and every
+output is drawn from it:
 
-  docs/logo/sotf-dlssg-mark.svg       the mark as shapes, transparent
-  docs/logo/sotf-dlssg-mark-512.png   the mark, 512 x 512, transparent
+  docs/logo/sotf-dlssg-mark.svg       the mark as paths, transparent
+  docs/logo/sotf-dlssg-mark-512.png   512 x 512, transparent
   docs/logo/sotf-dlssg-banner.png     1280 x 320, dark, for the README header
-  docs/logo/social-preview.png      1280 x 640, dark, GitHub's social preview
-  docs/logo/steam-cover.png         1024 x 1024, dark, the Steam guide's preview
-  docs/logo/nexus-header.png        1300 x 372, dark, the Nexus Mods page header
-  apps/lua/SotfDlssg/icon.png         64 x 64, transparent, the CSP app icon
-  apps/lua/SotfDlssg/logo.png         96 x 96, transparent, the window header
+  docs/logo/social-preview.png        1280 x 640, dark, GitHub's social preview
+  docs/logo/nexus-header.png          1300 x 372, dark, the Nexus Mods page header
 
-Raster images are drawn at 4x their size and scaled down with premultiplied
-alpha, so the slanted edges are smooth. The wordmark and the taglines are
-Bahnschrift (a Windows font) rasterised into the PNGs; the SVG has no text.
+Raster images are drawn at 4x their size and scaled down, so the slanted edges
+are smooth. The text is Bahnschrift (a Windows font) rasterised into the PNGs;
+the SVG has no text. The output is the same on every run.
 
-Run from anywhere: python tools/brand/make_logo.py
+Run from anywhere: python tools/brand/make_logo.py [output folder]
 """
 
-import math
 import os
+import random
+import re
+import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+OUT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, 'docs', 'logo')
 FONT = os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts', 'bahnschrift.ttf')
 SS = 4  # supersampling factor
 
-RED = (0xE1, 0x06, 0x00)
-GHOST = (0x7A, 0x04, 0x00)
-GHOST_FAR = (0x4A, 0x03, 0x00)
-INK = (0x0B, 0x0B, 0x0D)
-WHITE = (0xFF, 0xFF, 0xFF)
-GREY = (0x9C, 0x9C, 0xA6)
+EMBER = '#F26A14'
+MOSS = '#4A9173'       # the near generated frame
+MOSS_FAR = '#2D604A'   # the far generated frame
+NIGHT = '#0A120F'      # background
+MOON = '#EAF1EF'       # wordmark
+MIST = '#9DB0A8'       # tagline
+GLOW = '#14241D'       # the moon behind the mark
+RIDGE = '#0F1A16'      # far row of the forest
+FRONT = '#060B09'      # near row of the forest
 
 WORDMARK = 'sotf-dlssg'
-BANNER_LINE = 'DLSS Frame Generation for Assetto Corsa'
-SOCIAL_LINE = 'DLSS-G 2X / 3X / 4X for Assetto Corsa + CSP'
-SQUARE_LINE = 'DLSS-G 4X for Assetto Corsa'
+LINE = 'DLSS Frame Generation for Sons Of The Forest'
+
+# Back to front. The ink spans x 47..465 and y 28..484.
+MARK = (
+    (MOSS_FAR, 'M197 28H225L129 220H101Z M150 242H178L75 448H47Z'),
+    (MOSS, 'M249 28H291L195 220H153Z M202 242H244L141 448H99Z'),
+    (EMBER, 'M315 28L411 220H351L465 448H337V484H293V448H165L279 220H219Z'),
+)
+INK_LEFT, INK_TOP, INK_RIGHT, INK_BOTTOM = 47, 28, 465, 484
+BRANCHES = 448  # the lower edge of the branches, above the trunk
 
 
-def mark_shapes():
-    """The mark in a 512 x 512 box: (points, rgb) from back to front.
-
-    Every frame is the same parallelogram leaning 20 degrees forward; the
-    ghosts are narrower and darker and sit behind with a gap, the farther one
-    thinner still, and the gaps close up towards the back like a trail.
-    """
-    top, bottom = 84.0, 428.0
-    lean = (bottom - top) * math.tan(math.radians(20.0))
-    widths = (30.0, 56.0, 178.0)  # far ghost, near ghost, real frame
-    gaps = (20.0, 24.0)           # far-near, near-real
-    total = sum(widths) + sum(gaps) + lean
-    x = (512.0 - total) / 2.0
-    colours = (GHOST_FAR, GHOST, RED)
-    shapes = []
-    for i, w in enumerate(widths):
-        shapes.append(([(x, bottom), (x + w, bottom), (x + w + lean, top), (x + lean, top)], colours[i]))
-        x += w + (gaps[i] if i < len(gaps) else 0.0)
-    return shapes
+def polygons(path):
+    """The closed polygons of an SVG path that uses only M, L, H, V and Z."""
+    result, points, x, y = [], [], 0.0, 0.0
+    for command, args in re.findall(r'([MLHVZ])([^MLHVZ]*)', path):
+        values = [float(v) for v in args.split()]
+        if command == 'Z':
+            result.append(points)
+            points = []
+            continue
+        if command == 'H':
+            x = values[0]
+        elif command == 'V':
+            y = values[0]
+        else:
+            x, y = values
+        points.append((x, y))
+    return result
 
 
-def draw_mark(layer, left, top, size):
-    """Draws the mark into an RGBA layer, its 512-unit box at (left, top) with
-    the given side in pixels of that layer."""
-    d = ImageDraw.Draw(layer)
-    k = size / 512.0
-    for points, rgb in mark_shapes():
-        d.polygon([(left + px * k, top + py * k) for px, py in points], fill=rgb + (255,))
+def draw_mark(d, left, top, scale):
+    """Draws the mark with the top left corner of its ink at (left, top)."""
+    for colour, path in MARK:
+        for points in polygons(path):
+            d.polygon([(left + (x - INK_LEFT) * scale, top + (y - INK_TOP) * scale) for x, y in points], fill=colour)
 
 
-def downscale(img, width, height):
-    """Scales a 4x RGBA image down with premultiplied alpha (no dark fringes)."""
-    return img.convert('RGBa').resize((width, height), Image.LANCZOS).convert('RGBA')
+def pine(d, x, base, height, tiers, colour):
+    """A background pine with the slope of the mark, its tip at x."""
+    step = height / (tiers + 0.35)
+    width = 0.0
+    y = base - height
+    left = []
+    for i in range(tiers):
+        h = step * (0.8 + 0.4 * (i + 1) / tiers)
+        left.append((width, y))
+        width += h * 0.42
+        y += h
+        left.append((width, y))
+        width *= 0.5
+    left += [(height * 0.02, y), (height * 0.02, base)]
+    d.polygon([(x - w, py) for w, py in left] + [(x + w, py) for w, py in reversed(left)], fill=colour)
 
 
-def font(size, weight=b'Bold'):
+def forest(d, width, height, middle):
+    """Two rows of pines along the lower edge, tall at the sides and low in
+    the middle (the share of the height given), so that the text stands clear
+    of them."""
+    rng = random.Random(1326470)
+    rows = ((RIDGE, 0.60, middle, 0.075), (FRONT, 0.42, middle * 0.5, 0.075))
+    for colour, tall, low, spacing in rows:
+        x = -0.05 * height
+        while x < width + 0.05 * height:
+            side = abs(2.0 * x / width - 1.0) ** 2.4
+            h = height * (low + (tall - low) * side) * rng.uniform(0.80, 1.08)
+            pine(d, x, height * 1.02, h, 5 if h > height * 0.3 else 4, colour)
+            x += height * spacing * rng.uniform(0.75, 1.35) * (0.55 + 0.9 * side)
+
+
+def font(size, weight):
     f = ImageFont.truetype(FONT, size)
     f.set_variation_by_name(weight)
     return f
 
 
-def text_box(f, text):
-    """Ink bounds of the text relative to its drawing origin."""
-    return f.getbbox(text)
+def scene(width, height, moon, middle):
+    """The background at SS times the size: night, the moon (centre x, centre
+    y, radius) and the forest in front of it."""
+    img = Image.new('RGB', (width * SS, height * SS), NIGHT)
+    d = ImageDraw.Draw(img)
+    x, y, r = moon
+    d.ellipse((x - r, y - r, x + r, y + r), fill=GLOW)
+    forest(d, width * SS, height * SS, middle)
+    return img, d
 
 
-def save(img, *parts):
-    path = os.path.join(ROOT, *parts)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    img.save(path, optimize=True)
-    print('wrote', os.path.relpath(path, ROOT))
-
-
-def transparent_mark(size, padding=0.0):
-    """The mark alone on transparency; padding is the share of the side left
-    empty around the 512-unit box."""
-    big = size * SS
-    layer = Image.new('RGBA', (big, big), (0, 0, 0, 0))
-    inner = big * (1.0 - 2.0 * padding)
-    draw_mark(layer, big * padding, big * padding, inner)
-    return downscale(layer, size, size)
-
-
-def lockup(width, height, mark_size, word_size, line, line_size, stacked_line_gap, mark_gap):
-    """Dark background, the mark and the wordmark side by side, the line under
-    the wordmark; the whole group centred."""
+def lockup(width, height, mark_height, word_size, line_size, line_gap, mark_gap):
+    """The mark on the left, the wordmark over the tagline on the right; the
+    group is centred and the lowest branches stand on the tagline's baseline.
+    The sizes are in pixels of the finished image."""
     W, H = width * SS, height * SS
-    img = Image.new('RGBA', (W, H), INK + (255,))
-    fw = font(word_size * SS, b'Bold')
-    fl = font(line_size * SS, b'Regular')
-    wb = text_box(fw, WORDMARK)
-    lb = text_box(fl, line)
-    word_w, word_h = wb[2] - wb[0], wb[3] - wb[1]
-    line_w, line_h = lb[2] - lb[0], lb[3] - lb[1]
-    # The mark's ink spans y 84..428 of its box: size the box so that the ink
-    # is as tall as the wordmark and the line together.
-    text_h = word_h + stacked_line_gap * SS + line_h
-    ink = 344.0 / 512.0
-    box = mark_size * SS if mark_size else text_h / ink
-    shapes = mark_shapes()
-    ink_left = min(p[0] for s in shapes for p in s[0]) / 512.0 * box
-    ink_right = max(p[0] for s in shapes for p in s[0]) / 512.0 * box
-    mark_w = ink_right - ink_left
-    text_w = max(word_w, line_w)
-    group_w = mark_w + mark_gap * SS + text_w
-    gx = (W - group_w) / 2.0
-    group_h = max(text_h, box * ink)
-    gy = (H - group_h) / 2.0
-    # Mark: ink top at gy.
-    draw_mark(img, gx - ink_left, gy - 84.0 / 512.0 * box, box)
-    d = ImageDraw.Draw(img)
-    tx = gx + mark_w + mark_gap * SS
-    ty = gy + (group_h - text_h) / 2.0
-    d.text((tx - wb[0], ty - wb[1]), WORDMARK, font=fw, fill=WHITE + (255,))
-    d.text((tx - lb[0] + 2 * SS, ty + word_h + stacked_line_gap * SS - lb[1]), line, font=fl, fill=GREY + (255,))
-    # Opaque: stored without an alpha channel.
-    return downscale(img, width, height).convert('RGB')
+    fw, fl = font(word_size * SS, b'Bold'), font(line_size * SS, b'Regular')
+    wb, lb = fw.getbbox(WORDMARK), fl.getbbox(LINE)
+    text_w = max(wb[2] - wb[0], lb[2] - lb[0])
+    scale = mark_height * SS / (INK_BOTTOM - INK_TOP)
+    mark_w = (INK_RIGHT - INK_LEFT) * scale
+    left = (W - mark_w - mark_gap * SS - text_w) / 2.0
+    top = (H - mark_height * SS) / 2.0 - 0.015 * H
+    baseline = top + (BRANCHES - INK_TOP) * scale
+
+    moon = (left + mark_w / 2.0, top + mark_height * SS / 2.0, mark_height * SS * 0.68)
+    img, d = scene(width, height, moon, 0.17)
+    draw_mark(d, left, top, scale)
+    tx = left + mark_w + mark_gap * SS
+    line_top = baseline - (fl.getbbox('D')[3] - lb[1])
+    d.text((tx - lb[0] + SS, line_top - lb[1]), LINE, font=fl, fill=MIST)
+    d.text((tx - wb[0], line_top - line_gap * SS - wb[3]), WORDMARK, font=fw, fill=MOON)
+    return img.resize((width, height), Image.LANCZOS)
 
 
-def stacked(size, mark_side, word_size, line, line_size, gap, line_gap):
-    """Square, dark: the mark on top, the wordmark and the line centred under
-    it. Steam shows a guide's preview image as a square."""
-    S = size * SS
-    img = Image.new('RGBA', (S, S), INK + (255,))
-    fw = font(word_size * SS, b'Bold')
-    fl = font(line_size * SS, b'Regular')
-    wb = text_box(fw, WORDMARK)
-    lb = text_box(fl, line)
-    word_w, word_h = wb[2] - wb[0], wb[3] - wb[1]
-    line_w, line_h = lb[2] - lb[0], lb[3] - lb[1]
-    box = mark_side * SS
-    ink_h = 344.0 / 512.0 * box
-    group_h = ink_h + gap * SS + word_h + line_gap * SS + line_h
-    gy = (S - group_h) / 2.0
-    draw_mark(img, (S - box) / 2.0, gy - 84.0 / 512.0 * box, box)
-    d = ImageDraw.Draw(img)
-    wy = gy + ink_h + gap * SS
-    d.text(((S - word_w) / 2.0 - wb[0], wy - wb[1]), WORDMARK, font=fw, fill=WHITE + (255,))
-    ly = wy + word_h + line_gap * SS
-    d.text(((S - line_w) / 2.0 - lb[0], ly - lb[1]), line, font=fl, fill=GREY + (255,))
-    return downscale(img, size, size).convert('RGB')
+def poster(width, height, top, mark_height, word_size, line_size, mark_gap, line_gap):
+    """The mark over the wordmark over the tagline, all centred."""
+    W = width * SS
+    fw, fl = font(word_size * SS, b'Bold'), font(line_size * SS, b'Regular')
+    wb, lb = fw.getbbox(WORDMARK), fl.getbbox(LINE)
+    scale = mark_height * SS / (INK_BOTTOM - INK_TOP)
+    mark_w = (INK_RIGHT - INK_LEFT) * scale
+    y = top * SS
+    moon = (W / 2.0, y + mark_height * SS / 2.0, mark_height * SS * 0.65)
+    img, d = scene(width, height, moon, 0.20)
+    draw_mark(d, (W - mark_w) / 2.0, y, scale)
+    y += (mark_height + mark_gap) * SS
+    d.text(((W - wb[0] - wb[2]) / 2.0, y - wb[1]), WORDMARK, font=fw, fill=MOON)
+    y += wb[3] - wb[1] + line_gap * SS
+    d.text(((W - lb[0] - lb[2]) / 2.0, y - lb[1]), LINE, font=fl, fill=MIST)
+    return img.resize((width, height), Image.LANCZOS)
 
 
-def nexus_header():
-    """The README banner's lockup at the size Nexus Mods stores page headers
-    in (1300 x 372). The group stays small and centred, so that the narrower
-    crops Nexus shows on small screens keep the whole wordmark."""
-    return lockup(1300, 372, 0, 108, BANNER_LINE, 33, 18, 42)
+def transparent_mark(size):
+    """The mark alone; scaled with premultiplied alpha, so no dark fringes."""
+    img = Image.new('RGBA', (size * SS, size * SS), (0, 0, 0, 0))
+    k = size * SS / 512.0
+    draw_mark(ImageDraw.Draw(img), INK_LEFT * k, INK_TOP * k, k)
+    return img.convert('RGBa').resize((size, size), Image.LANCZOS).convert('RGBA')
 
 
 def svg():
-    parts = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">',
+    lines = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">',
              '  <title>sotf-dlssg</title>']
-    for points, rgb in mark_shapes():
-        pts = ' '.join('%.2f,%.2f' % p for p in points)
-        parts.append('  <polygon points="%s" fill="#%02X%02X%02X"/>' % ((pts,) + rgb))
-    parts.append('</svg>')
-    return '\n'.join(parts) + '\n'
+    lines += ['  <path fill="%s" d="%s"/>' % shape for shape in MARK]
+    return '\n'.join(lines + ['</svg>', ''])
+
+
+def save(img, name):
+    img.save(os.path.join(OUT, name), optimize=True)
+    print('wrote', name, img.size)
 
 
 def main():
-    path = os.path.join(ROOT, 'docs', 'logo', 'sotf-dlssg-mark.svg')
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+    os.makedirs(OUT, exist_ok=True)
+    with open(os.path.join(OUT, 'sotf-dlssg-mark.svg'), 'w', encoding='utf-8', newline='\n') as f:
         f.write(svg())
-    print('wrote', os.path.relpath(path, ROOT))
-    save(transparent_mark(512), 'docs', 'logo', 'sotf-dlssg-mark-512.png')
-    save(lockup(1280, 320, 0, 112, BANNER_LINE, 34, 18, 44), 'docs', 'logo', 'sotf-dlssg-banner.png')
-    save(lockup(1280, 640, 0, 150, SOCIAL_LINE, 40, 24, 60), 'docs', 'logo', 'social-preview.png')
-    save(stacked(1024, 600, 150, SQUARE_LINE, 50, 36, 26), 'docs', 'logo', 'steam-cover.png')
-    # Nexus Mods stores page headers at 1300 x 372 and crops other sizes.
-    save(nexus_header(), 'docs', 'logo', 'nexus-header.png')
-    # The app icon and the header logo keep a small margin, since CSP draws
-    # the icon edge to edge in its taskbar.
-    save(transparent_mark(64, 0.02), 'apps', 'lua', 'SotfDlssg', 'icon.png')
-    save(transparent_mark(96, 0.0), 'apps', 'lua', 'SotfDlssg', 'logo.png')
+    print('wrote sotf-dlssg-mark.svg')
+    save(transparent_mark(512), 'sotf-dlssg-mark-512.png')
+    save(lockup(1280, 320, 184, 112, 34, 18, 64), 'sotf-dlssg-banner.png')
+    save(poster(1280, 640, 74, 220, 126, 36, 54, 20), 'social-preview.png')
+    save(lockup(1300, 372, 184, 108, 33, 18, 64), 'nexus-header.png')
 
 
 if __name__ == '__main__':
