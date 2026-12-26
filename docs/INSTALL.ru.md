@@ -66,6 +66,6 @@
 
 ## Поддержать
 
-sotf-dlssg бесплатный. Если он вам помог, можно [угостить автора кофе на Ko-fi](https://ko-fi.com/flopsy2iq). Это по желанию.
+sotf-dlssg бесплатный. Если он вам помог, можно [угостить автора кофе на Ko-fi](https://ko-fi.com/flopsy2iq) или [подписаться на Patreon](https://www.patreon.com/c/flopsy2iq). Это по желанию.
 
-[![Поддержать на Ko-fi](https://img.shields.io/badge/Поддержать-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/flopsy2iq)
+[![Поддержать на Ko-fi](https://img.shields.io/badge/Поддержать-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/flopsy2iq) [![Поддержать на Patreon](https://img.shields.io/badge/Patreon-FF424D?style=for-the-badge&logo=patreon&logoColor=white)](https://www.patreon.com/c/flopsy2iq)

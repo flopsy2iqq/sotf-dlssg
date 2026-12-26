@@ -2,7 +2,7 @@
 
 <img src="docs/logo/sotf-dlssg-banner.png" alt="sotf-dlssg: генерация кадров DLSS для Sons Of The Forest" width="100%">
 
-[![English](https://img.shields.io/badge/English-1F1F24?style=for-the-badge)](README.md) [![Русский](https://img.shields.io/badge/Русский-1F1F24?style=for-the-badge)](README.ru.md) [![Установка](https://img.shields.io/badge/Установка-F26A14?style=for-the-badge&logo=windows&logoColor=white)](docs/INSTALL.ru.md) [![Поддержать на Ko-fi](https://img.shields.io/badge/Поддержать-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/flopsy2iq)
+[![English](https://img.shields.io/badge/English-1F1F24?style=for-the-badge)](README.md) [![Русский](https://img.shields.io/badge/Русский-1F1F24?style=for-the-badge)](README.ru.md) [![Установка](https://img.shields.io/badge/Установка-F26A14?style=for-the-badge&logo=windows&logoColor=white)](docs/INSTALL.ru.md) [![Поддержать на Ko-fi](https://img.shields.io/badge/Поддержать-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/flopsy2iq) [![Поддержать на Patreon](https://img.shields.io/badge/Patreon-FF424D?style=for-the-badge&logo=patreon&logoColor=white)](https://www.patreon.com/c/flopsy2iq)
 
 [![Release](https://img.shields.io/github/v/release/flopsy2iqq/sotf-dlssg?color=F26A14)](https://github.com/flopsy2iqq/sotf-dlssg/releases/latest) [![Downloads](https://img.shields.io/github/downloads/flopsy2iqq/sotf-dlssg/total?color=F26A14)](https://github.com/flopsy2iqq/sotf-dlssg/releases) [![Build](https://github.com/flopsy2iqq/sotf-dlssg/actions/workflows/build.yml/badge.svg)](https://github.com/flopsy2iqq/sotf-dlssg/actions/workflows/build.yml) ![NVIDIA RTX 20 | 30 | 40 | 50](https://img.shields.io/badge/NVIDIA-RTX%2020%20%7C%2030%20%7C%2040%20%7C%2050-76B900?logo=nvidia&logoColor=white) [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
@@ -131,7 +131,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\make-package.ps1
 
 ## Поддержать автора
 
-sotf-dlssg бесплатный, и все функции останутся бесплатными. Если хотите сказать спасибо, можно [угостить автора кофе на Ko-fi](https://ko-fi.com/flopsy2iq). Это по желанию.
+sotf-dlssg бесплатный, и все функции останутся бесплатными. Если хотите сказать спасибо, можно [угостить автора кофе на Ko-fi](https://ko-fi.com/flopsy2iq) или [подписаться на Patreon](https://www.patreon.com/c/flopsy2iq). Это по желанию.
 
 ## Лицензия
 

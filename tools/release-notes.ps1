@@ -177,7 +177,7 @@ try {
         ''
         '## Support'
         ''
-        'sotf-dlssg is free. If it helped, you can [buy the author a coffee on Ko-fi](https://ko-fi.com/flopsy2iq).'
+        'sotf-dlssg is free. If it helped, you can [buy the author a coffee on Ko-fi](https://ko-fi.com/flopsy2iq) or [join on Patreon](https://www.patreon.com/c/flopsy2iq).'
         ''
     ) -join "`n"
 
