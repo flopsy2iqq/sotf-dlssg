@@ -47,7 +47,7 @@ TEST(NvPresent_ItsWindowIsTheInvisibleWindowClass) {
     const std::wstring longer = name + L"2";
     CHECK(!IsNvPresentWindowClassName(longer.c_str(), static_cast<int>(longer.size())));
     CHECK(!IsNvPresentWindowClassName(name.c_str(), static_cast<int>(name.size()) - 1));
-    CHECK(!IsNvPresentWindowClassName(L"acsW", 4));
+    CHECK(!IsNvPresentWindowClassName(L"UnityWndClass", 13));
     CHECK(!IsNvPresentWindowClassName(nullptr, 0));
     CHECK(!IsNvPresentWindow(nullptr));
     CHECK(!IsNvPresentWindow(GetDesktopWindow()));

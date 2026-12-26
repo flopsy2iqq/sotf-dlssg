@@ -28,7 +28,7 @@ std::string CameraSourceProblem();
 void SetCameraSourceProblem(const std::string& text);
 
 // UnityEngine.Cursor.visible and Time.timeScale as CameraFlags
-// (kCamCursorVisible, kCamPaused); 0 before InstallUnityCamera. Main thread.
+// (kCamCursorKnown, kCamCursorVisible, kCamPaused); 0 before InstallUnityCamera. Main thread.
 uint32_t UnityStateFlags();
 
 }  // namespace sfg

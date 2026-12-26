@@ -49,7 +49,7 @@ EvalFn Eval(HMODULE m) {
     return reinterpret_cast<EvalFn>(GetProcAddress(m, "NVSDK_NGX_D3D11_EvaluateFeature"));
 }
 
-// Create/evaluate parameter builders matching what CSP sends (spec 4).
+// Create/evaluate parameter builders matching what the game sends (spec 4).
 FakeNgxParam SuperSamplingCreate() {
     FakeNgxParam p;
     p.SetU(ngxkey::kWidth, 1920u);
@@ -141,7 +141,7 @@ TEST(NgxHook_HooksForwardsAndReads) {
     CHECK_EQ(in.createFlags, kNgxDlssFlagMVLowRes);
     CHECK(in.createObserved);
     CHECK_EQ(in.featureKey, static_cast<uint64_t>(0x120000));
-    // CSP's block itself, for the triple-screen diagnostics.
+    // The game's block itself, for the triple-screen diagnostics.
     CHECK(in.params == &ep);
 
     // The original's result is returned unchanged; a failed original is not
@@ -685,7 +685,7 @@ TEST(NgxHook_SkipsAliasedModule) {
     FreeLibrary(alias);
 }
 
-// Another mod's hook on CSP's NGX entry point (dlss5-bridge 1.4.12's 14-byte
+// Another mod's hook on the game's NGX entry point (dlss5-bridge 1.4.12's 14-byte
 // FF 25 jump, as here, or MinHook's E9): the module is not hooked, and the
 // other hook's bytes stay as they are, so that it keeps working.
 TEST(NgxHook_LeavesAModuleWithAnotherModsHookAlone) {
@@ -742,8 +742,8 @@ TEST(NgxHook_NoOriginalReturnsFail) {
 }
 static_assert(static_cast<uint32_t>(kNgxFail) == 0xBAD00000u, "NVSDK_NGX_Result_Fail");
 
-// ---- CSP's DLSS NR ("Neural Rendering") and DLSS RR are never counted (ngx
-// review F4). CSP creates its NR feature through the signed nvngx_dlssnr.dll
+// ---- the game's DLSS NR ("Neural Rendering") and DLSS RR are never counted (ngx
+// review F4). The game creates its NR feature through the signed nvngx_dlssnr.dll
 // with feature ids 18, 16, 17, 19, 20 and DLSSNR.* keys (static analysis of
 // CSP 0.3.0-preview622 dwrite.dll).
 
@@ -813,7 +813,7 @@ TEST(NgxHook_DenoiserSnippetNeverCounts) {
     FreeLibrary(nr);
 }
 
-// CSP's NR ids are not SuperSampling; a feature-id-1 create that carries a
+// The game's NR ids are not SuperSampling; a feature-id-1 create that carries a
 // DLSSNR or DLSSD input resource is not either, but one with only NR scalar
 // hints is; and an evaluate on an unobserved handle
 // that carries a DLSSNR resource is not counted even when Depth, MotionVectors
@@ -843,7 +843,7 @@ TEST(NgxHook_NeuralRenderingIdsAndKeysNotCounted) {
     CHECK(fx.sink.creates.empty());
     CHECK(fx.sink.evals.empty());
 
-    // A SuperSampling create that carries only NR scalar hints is still CSP's
+    // A SuperSampling create that carries only NR scalar hints is still the game's
     // DLSS: CSP 0.3.0-preview622 sets DLSSNR.Hint.Render.Preset on its
     // SuperSampling create block (seen in game on 2026-09-29). Only a real
     // denoiser input resource disqualifies a feature-id-1 create.

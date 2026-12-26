@@ -49,7 +49,7 @@ struct Api {
 };
 
 // System32\nvapi64.dll's nvapi_QueryInterface, or null with *error. The
-// DLL stays loaded: the driver, CSP and Streamline use it too.
+// DLL stays loaded: the driver, the game and Streamline use it too.
 QueryInterfaceFn LoadQueryInterface(std::string* error);
 
 // Resolves *api; false with *error "nvapi_QueryInterface has no <name>"

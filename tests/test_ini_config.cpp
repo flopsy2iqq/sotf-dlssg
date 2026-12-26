@@ -106,7 +106,7 @@ TEST(Ini_ToInt) {
     CHECK(!ToInt(std::nullopt).has_value());
 }
 
-// ---------------------------------------------------------------- SetIniKeys (panel "Save as default")
+// ---------------------------------------------------------------- SetIniKeys (what the settings row saves)
 
 TEST(IniEdit_ReplacesValuesAndKeepsEveryOtherByte) {
     const std::string text =
@@ -738,4 +738,27 @@ TEST(Config_TheUnityKeysHaveDefaultsAndParse) {
     CHECK(!c.settings_row);
     CHECK(c.probe);
     CHECK(c.warnings.empty());
+}
+
+// The file the installer writes says what the defaults in the code are.
+TEST(Config_TheInstalledFileHoldsTheDefaults) {
+    const std::string text =
+        ReadAll(std::filesystem::path(SFG_SOURCE_DIR) / "tools" / "package" / "sotf-dlssg.ini");
+    REQUIRE(!text.empty());
+    const IniFile ini = IniFile::Parse(text);
+    for (const char* key : {"enabled", "start_with_fg", "fg_multiplier", "hotkey", "hudless", "pause_in_menus",
+                            "settings_row", "mfg_unlocker", "fg_vram_headroom_mib", "log_level", "flip_inputs"}) {
+        if (!ini.Get("bridge", key)) std::printf("  %s is not in the file\n", key);
+        CHECK(ini.Get("bridge", key).has_value());
+    }
+    const Config file = ParseConfig(ini), code = ParseConfig(IniFile::Parse(""));
+    CHECK(file.warnings.empty());
+    CHECK_EQ(file.enabled, code.enabled);
+    CHECK_EQ(file.start_with_fg, code.start_with_fg);
+    CHECK_EQ(file.fg_multiplier, code.fg_multiplier);
+    CHECK_EQ(file.hudless, code.hudless);
+    CHECK_EQ(file.pause_in_menus, code.pause_in_menus);
+    CHECK_EQ(file.settings_row, code.settings_row);
+    CHECK_EQ(file.mfg_unlocker, code.mfg_unlocker);
+    CHECK_EQ(file.flip_inputs, code.flip_inputs);
 }

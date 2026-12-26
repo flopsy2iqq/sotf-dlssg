@@ -1,6 +1,6 @@
 #pragma once
-// Hidden D3D11 flip-model swap chain whose buffer 0 is what CSP and ReShade
-// render into (spec 6.4 "D3D11-facing back buffer"). It is never presented.
+// Hidden D3D11 flip-model swap chain whose buffer 0 is what the game
+// renders into (spec 6.4 "D3D11-facing back buffer"). It is never presented.
 #include <windows.h>
 #include <d3d11_4.h>
 #include <dxgi1_6.h>
@@ -32,7 +32,7 @@ public:
     HWND Window() const { return hwnd_; }
 
     // Releases the buffer reference, calls ResizeBuffers(2, w, h, format, 0)
-    // and re-fetches buffer 0. The caller guarantees that CSP and ReShade have
+    // and re-fetches buffer 0. The caller guarantees that the game have
     // released their views.
     HRESULT Resize(UINT width, UINT height, DXGI_FORMAT format);
 

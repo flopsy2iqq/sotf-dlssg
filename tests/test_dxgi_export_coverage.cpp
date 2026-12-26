@@ -179,7 +179,7 @@ TEST(DxgiExportCoverage_TheBridgeExportsWhatStreamlineImportsFromDxgi) {
 // in the binaries' strings: d3d11.dll (CompatValue), sl.interposer.dll
 // (CreateDXGIFactory, 1, 2, DXGIGetDebugInterface1,
 // DXGIDeclareAdapterRemovalSupport), nvngx_dlssg.dll (CreateDXGIFactory2).
-// acs.exe imports CreateDXGIFactory and CSP's dwrite.dll CreateDXGIFactory and
+// The game imports CreateDXGIFactory and another mod's DLL CreateDXGIFactory and
 // CreateDXGIFactory1 (dumpbin; the game is not part of the tests).
 TEST(DxgiExportCoverage_TheBridgeExportsTheNamesLookedUpAtRuntime) {
     const std::set<std::string> exports = ReadExportNames(BridgePath());

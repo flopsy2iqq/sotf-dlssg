@@ -17,7 +17,7 @@ namespace {
 
 std::atomic<long> g_live{0};
 
-// COM boundary: nothing may escape into CSP or ReShade.
+// COM boundary: nothing may escape into the game.
 template <typename Body>
 HRESULT Guarded(const char* method, Body&& body) noexcept {
     try {
@@ -645,7 +645,7 @@ HRESULT STDMETHODCALLTYPE ProxySwapChain::SetColorSpace1(DXGI_COLOR_SPACE_TYPE c
 HRESULT STDMETHODCALLTYPE ProxySwapChain::ResizeBuffers1(UINT /*count*/, UINT /*width*/, UINT /*height*/,
                                                          DXGI_FORMAT /*format*/, UINT /*flags*/,
                                                          const UINT* /*nodeMask*/, IUnknown* const* /*queues*/) {
-    return DXGI_ERROR_INVALID_CALL;  // D3D12-only API; CSP's chain is D3D11
+    return DXGI_ERROR_INVALID_CALL;  // D3D12-only API; the game's chain is D3D11
 }
 
 // ---------------------------------------------------------------- IDXGISwapChain4

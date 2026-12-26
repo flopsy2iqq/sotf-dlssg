@@ -39,10 +39,10 @@ TEST(PresentFlags_OtherFlagsPassThrough) {
 }
 
 TEST(PresentFlags_TearingKeptOnlyWhenAllowed) {
-    // Kept: CSP passed it, sync 0, chain has tearing, windowed.
+    // Kept: the game passed it, sync 0, chain has tearing, windowed.
     CHECK_EQ(PlanPresent(0, kTear, true, true, false, false).flags, kTear);
     CHECK_EQ(PlanPresent(0, kTear, true, true, true, true).flags, kTear);
-    // Stripped: sync interval 1 (also when CSP asked for 2 or more).
+    // Stripped: sync interval 1 (also when the game asked for 2 or more).
     CHECK_EQ(PlanPresent(1, kTear, true, true, false, false).flags, 0u);
     CHECK_EQ(PlanPresent(3, kTear | kRestart, true, true, false, false).flags, kRestart);
     // Stripped: the chain was created without ALLOW_TEARING.

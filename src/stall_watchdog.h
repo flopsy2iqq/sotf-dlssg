@@ -1,5 +1,5 @@
 #pragma once
-// Watchdog thread that releases CSP's D3D11 queue when the D3D12 side stops
+// Watchdog thread that releases the game's D3D11 queue when the D3D12 side stops
 // making progress (spec 6.4 "Stall release"). It only reads fence values,
 // reads the device-removed reason and CPU-signals the shared fence.
 #include <windows.h>

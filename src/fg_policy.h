@@ -208,7 +208,7 @@ VramHeadroomAction DecideVramHeadroom(bool autoHeadroom, const VramMultiplierDec
 // to auto until the game is closed; could not save sotf-dlssg.ini:
 // <saveError>".
 std::string VramHeadroomSwitchLog(unsigned headroomMib, bool saved, const std::string& saveError);
-// The panel's autoFixNote: saved, "Video memory setting fixed:
+// The settings row's autoFixNote: saved, "Video memory setting fixed:
 // fg_vram_headroom_mib was <h>, now auto (saved). Frame generation is on.";
 // not saved, "Video memory setting fixed: fg_vram_headroom_mib was <h>, now
 // auto. Frame generation is on; this applies until the game is closed; could

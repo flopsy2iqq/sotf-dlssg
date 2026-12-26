@@ -1,5 +1,5 @@
-// ProxySwapChain created directly (not through the factory hook) with CSP's
-// swap chain description, on a hidden window of class "acsW".
+// ProxySwapChain created directly (not through the factory hook) with the game's
+// swap chain description, on a hidden window of class "UnityWndClass".
 #include <windows.h>
 #include <d3d11_4.h>
 #include <dxgi1_6.h>
@@ -48,7 +48,7 @@ private:
     bool had_ = false;
 };
 
-// A hidden top-level window of class "acsW" with the given client size.
+// A hidden top-level window of class "UnityWndClass" with the given client size.
 class GameWindow {
 public:
     GameWindow(int width, int height) {
@@ -56,16 +56,16 @@ public:
         wc.cbSize = sizeof(wc);
         wc.lpfnWndProc = DefWindowProcW;
         wc.hInstance = GetModuleHandleW(nullptr);
-        wc.lpszClassName = L"acsW";
+        wc.lpszClassName = L"UnityWndClass";
         registered_ = RegisterClassExW(&wc) != 0;
         RECT rc{0, 0, width, height};
         AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-        hwnd_ = CreateWindowExW(0, L"acsW", L"sfg proxy test", WS_OVERLAPPEDWINDOW, 0, 0, rc.right - rc.left,
+        hwnd_ = CreateWindowExW(0, L"UnityWndClass", L"sfg proxy test", WS_OVERLAPPEDWINDOW, 0, 0, rc.right - rc.left,
                                 rc.bottom - rc.top, nullptr, nullptr, wc.hInstance, nullptr);
     }
     ~GameWindow() {
         if (hwnd_) DestroyWindow(hwnd_);
-        if (registered_) UnregisterClassW(L"acsW", GetModuleHandleW(nullptr));
+        if (registered_) UnregisterClassW(L"UnityWndClass", GetModuleHandleW(nullptr));
     }
     GameWindow(const GameWindow&) = delete;
     GameWindow& operator=(const GameWindow&) = delete;
@@ -84,7 +84,7 @@ void PumpMessages() {
     }
 }
 
-// CSP's main swap chain (spec section 4).
+// The game's main swap chain (spec section 4).
 DXGI_SWAP_CHAIN_DESC1 CspDesc(UINT w = 1280, UINT h = 720, UINT flags = kCspFlags) {
     DXGI_SWAP_CHAIN_DESC1 d{};
     d.Width = w;
@@ -313,7 +313,7 @@ TEST(ProxySwapChain_Buffer0TakesNullAndSrgbViews) {
     CHECK_EQ(td.Height, 720u);
     CHECK_EQ(td.Format, DXGI_FORMAT_R8G8B8A8_UNORM);
 
-    // CSP: NULL description. ReShade: UNORM and UNORM_SRGB views.
+    // The game: NULL description. ReShade: UNORM and UNORM_SRGB views.
     ComPtr<ID3D11RenderTargetView> rtvNull;
     CHECK(SUCCEEDED(f.dev.device11->CreateRenderTargetView(buffer.Get(), nullptr, &rtvNull)));
     D3D11_RENDER_TARGET_VIEW_DESC rd{};
@@ -682,7 +682,7 @@ TEST(ProxySwapChain_DebugStallIsReleasedAndFramesContinue) {
     CHECK(log.find("D3D12 stall over") != std::string::npos);
     CHECK(log.find("presenter stopped") == std::string::npos);
     CHECK(log.find("did not drain") == std::string::npos);
-    // The frames CSP presented during the stall are counted as not delivered.
+    // The frames the game presented during the stall are counted as not delivered.
     CHECK(std::regex_search(log, std::regex(" stats: base_fps=[0-9.]+ presented_fps=[0-9.]+ skipped=[1-9]")));
     if (log.find("D3D12 stall:") == std::string::npos) std::printf("  log:\n%s\n", log.c_str());
 }

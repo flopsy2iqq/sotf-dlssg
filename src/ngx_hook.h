@@ -1,7 +1,7 @@
 #pragma once
 // NgxCapture's hooking layer (spec 6.5): it detours the NGX D3D11 CreateFeature
 // and EvaluateFeature entry points in every loaded module that exports them,
-// filters the calls down to CSP's own DLSS super-resolution feature, reads the
+// filters the calls down to the game's own DLSS super-resolution feature, reads the
 // evaluate parameters, and hands them to a sink. The GPU copies of depth and
 // motion vectors are the "slots" unit; this unit stops at the parameters.
 #include <windows.h>
@@ -22,7 +22,7 @@ struct NgxCreateInfo {
 };
 
 // One captured evaluate. Resource pointers are read on every evaluate, because
-// CSP ping-pongs its motion-vector textures (spec 6.5).
+// the game ping-pongs its motion-vector textures (spec 6.5).
 struct NgxEvaluateInputs {
     ID3D11DeviceContext* ctx = nullptr;
     ID3D11Resource* depth = nullptr;
@@ -55,7 +55,7 @@ public:
     // sink must treat a null resource as "no capture this frame" and must not
     // pass it on (CaptureSlots refuses null sources).
     //
-    // in.ctx, in.depth and in.mvec are CSP's raw pointers, not AddRef'd: they
+    // in.ctx, in.depth and in.mvec are the game's raw pointers, not AddRef'd: they
     // are valid only for the duration of this call, and nothing may keep them.
     virtual void OnEvaluate(const NgxEvaluateInputs& in) = 0;
 };
@@ -74,7 +74,7 @@ NgxSkip NgxClassifyModule(const wchar_t* path, bool isHostExe, const void* creat
 // True when the first bytes at fn are one filler byte (0x90 or 0xCC) repeated.
 bool NgxIsFillerStub(const void* fn);
 // True when path names an NVIDIA denoiser snippet: nvngx_dlssnr.dll (DLSS NR,
-// which CSP loads for its "DLSS Neural Rendering") or nvngx_dlssd.dll (DLSS
+// which the game loads for its "DLSS Neural Rendering") or nvngx_dlssd.dll (DLSS
 // Ray Reconstruction). Calls whose outermost layer is such a module, or a
 // module whose exports resolve into one, are never counted (ngx review F4).
 bool NgxIsDenoiserModule(const wchar_t* path);

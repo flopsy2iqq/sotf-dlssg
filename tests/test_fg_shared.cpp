@@ -150,7 +150,7 @@ TEST(PauseRules_AMenuPausesAtOnceAndResumesAfterTenClearFrames) {
     PauseRules p;
     CHECK(p.Update(0, false).empty());
     CHECK(!p.Resumed());
-    const std::string why = p.Update(kCamCursorVisible, false);
+    const std::string why = p.Update(kCamCursorKnown | kCamCursorVisible, true);
     CHECK(why.find("mouse cursor is visible") != std::string::npos);
     CHECK(p.Paused());
     for (unsigned i = 1; i < PauseRules::kResumeFrames; ++i) {
@@ -166,8 +166,10 @@ TEST(PauseRules_AMenuPausesAtOnceAndResumesAfterTenClearFrames) {
 
 TEST(PauseRules_WindowsCursorAndTheTimeScaleCountToo) {
     PauseRules p;
-    CHECK(!p.Update(0, true).empty());
+    CHECK(!p.Update(0, true).empty());  // Unity's state is not known
     PauseRules q;
+    CHECK(q.Update(kCamCursorKnown | kCamCursorVisible, false).empty());  // locked while playing
+    CHECK(q.Update(kCamCursorKnown, true).empty());  // another window's cursor
     CHECK(q.Update(kCamPaused | kCamCursorVisible, true).find("the game is paused") != std::string::npos);
     CHECK(!GameCursorShowing(nullptr));
 }

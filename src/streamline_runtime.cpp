@@ -99,7 +99,7 @@ const char* ResultName(sl::Result r) {
     return "unknown sl::Result";
 }
 
-// Why slIsFeatureSupported refused, in words for the log and the panel.
+// Why slIsFeatureSupported refused, in words for the log and the settings row.
 const char* UnsupportedReason(sl::Result r) {
     switch (r) {
         case sl::Result::eErrorOSOutOfDate: return "Windows is too old";

@@ -1,27 +1,17 @@
-# Test application (spec 11): a stand-in for Assetto Corsa with CSP that loads
-# sotf-dlssg.dll the way ReShade loads its ProxyLibrary. It deliberately
-# does not link sfg_core: like the game, it only sees the DLL's exports.
-add_executable(testapp main.cpp fake_csp.h fake_panel.h log_checks.h)
-target_link_libraries(testapp PRIVATE d3d11)
-# Declarations only: the camera and panel layouts and the NGX parameter interface (src),
-# and the fake NGX module's state (tests/fake_nvngx) for --fake-ngx.
+# The test app: a stand-in for Sons Of The Forest. The bridge sits next to it
+# as dxgi.dll, as in the game folder, and the loader binds it by name; the
+# fake GameAssembly.dll plays the game's il2cpp side and fake_nvngx.dll the
+# DLSS calls of NVIDIA's Unity plugin. It does not link sfg_core: like the
+# game, it sees only the DLL.
+add_executable(testapp main.cpp)
+target_link_libraries(testapp PRIVATE d3d11 dxgi)
 target_include_directories(testapp PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/tests")
 
-# An explicit directory, so that the copy step below needs no generator
-# expression naming testapp (which would make it depend on testapp). With a
-# generator expression in the path, multi-config generators add no
-# per-configuration subdirectory of their own.
+# An explicit directory, so that the copy step needs no generator expression
+# naming testapp (which would make it depend on testapp).
 set(SFG_TESTAPP_DIR "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>")
 set_target_properties(testapp PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${SFG_TESTAPP_DIR}")
 
-# The bridge DLL and the fixtures sit next to testapp.exe, as the DLL and the
-# CSP config sit next to acs.exe; so does the fake NGX module, which
-# --fake-ngx loads by path as CSP loads NGX, and in fake_np\ the stand-in for
-# NVIDIA Smooth Motion's NvPresent64.dll for --fake-nvpresent. A separate always-run target rather than a
-# POST_BUILD step, so that a rebuilt DLL is copied even when testapp.exe is up
-# to date. The staged Streamline DLLs (SFG_SL_DLLS, top-level CMakeLists)
-# go to sotf-dlssg\sl, where the bootstrap loads them as from <game>\sotf-dlssg\sl;
-# without them every chain passes through.
 set(SFG_TESTAPP_SL_COMMANDS)
 if(SFG_SL_DLLS)
     set(SFG_TESTAPP_SL_COMMANDS
@@ -30,13 +20,11 @@ if(SFG_SL_DLLS)
 endif()
 add_custom_target(testapp_payload ALL
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${SFG_TESTAPP_DIR}"
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:sotf-dlssg>" "${SFG_TESTAPP_DIR}"
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:fake_nvngx>" "${SFG_TESTAPP_DIR}"
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${SFG_TESTAPP_DIR}/fake_np"
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:fake_nvpresent>" "${SFG_TESTAPP_DIR}/fake_np"
-    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/fixtures" "${SFG_TESTAPP_DIR}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:sotf-dlssg>" "${SFG_TESTAPP_DIR}/dxgi.dll"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:fake_nvngx>" "$<TARGET_FILE:fake_gameassembly>"
+            "${SFG_TESTAPP_DIR}"
     ${SFG_TESTAPP_SL_COMMANDS}
-    COMMENT "Copying sotf-dlssg.dll, fake_nvngx.dll, the Streamline DLLs and the test fixtures next to testapp.exe"
+    COMMENT "Copying the bridge as dxgi.dll, the fakes and the Streamline DLLs next to testapp.exe"
     VERBATIM)
-add_dependencies(testapp_payload sotf-dlssg fake_nvngx fake_nvpresent)
+add_dependencies(testapp_payload sotf-dlssg fake_nvngx fake_gameassembly)
 add_dependencies(testapp testapp_payload)

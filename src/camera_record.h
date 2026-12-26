@@ -10,7 +10,8 @@ namespace sfg {
 enum CameraFlags : uint32_t {
     kCamJumped = 1,         // camera cut, teleport or a new HDCamera: no history for this frame
     kCamPaused = 2,         // UnityEngine.Time.timeScale is 0
-    kCamCursorVisible = 4,  // UnityEngine.Cursor.visible: a menu, the inventory or a dialog is open
+    kCamCursorVisible = 4,  // UnityEngine.Cursor.visible
+    kCamCursorKnown = 8,    // kCamCursorVisible was read; without it only Windows' cursor tells
 };
 
 struct CameraRecord {

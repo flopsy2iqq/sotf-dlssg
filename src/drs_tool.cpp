@@ -445,7 +445,7 @@ std::string DrsUsageText() {
            "  sotf-dlssg-drs.exe smooth-motion status  [--exe <SonsOfTheForest.exe>] [--json <file>] [--log <file>]\r\n"
            "  sotf-dlssg-drs.exe smooth-motion off     [--exe <SonsOfTheForest.exe>] --json <file> [--log <file>]\r\n"
            "  sotf-dlssg-drs.exe smooth-motion restore --json <record> [--log <file>]\r\n"
-           "NVIDIA Smooth Motion in the driver profile that holds SonsOfTheForest.exe (\"Sons Of The Forest\"): status reads it;\r\n"
+           "NVIDIA Smooth Motion in the driver profile that holds SonsOfTheForest.exe (\"Sons of the Forest\"): status reads it;\r\n"
            "off removes DX11 from \"Smooth Motion - Enabled APIs\" (0xB0CC0875) in that profile, never in the\r\n"
            "global one, and writes the record of the change into --json; restore puts the recorded state back\r\n"
            "while the profile still holds the value written. off and restore need administrator rights.\r\n"

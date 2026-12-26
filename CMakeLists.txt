@@ -218,8 +218,8 @@ target_link_libraries(sfg_tests PRIVATE sfg_core sfg_drs d3d11 d3d12 dxgi versio
 target_compile_definitions(sfg_tests PRIVATE SFG_DLL_PATH="$<TARGET_FILE:sotf-dlssg>")
 # tests/gpu_cases.txt, which the installer's tests read too.
 target_compile_definitions(sfg_tests PRIVATE SFG_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-# The test app's CSP stand-ins (tools/testapp/fake_csp.h) are tested here too.
-target_include_directories(sfg_tests PRIVATE tests tools/testapp)
+
+target_include_directories(sfg_tests PRIVATE tests)
 add_dependencies(sfg_tests sotf-dlssg)
 # The helper's process-level tests run the built sotf-dlssg-drs.exe.
 target_compile_definitions(sfg_tests PRIVATE SFG_DRS_EXE_PATH=L"$<TARGET_FILE:sotf-dlssg-drs>")
@@ -332,4 +332,4 @@ add_test(NAME clean_shader_cache COMMAND powershell -NoProfile -ExecutionPolicy 
 set_tests_properties(clean_shader_cache PROPERTIES FIXTURES_CLEANUP d3d_shader_cache)
 set_tests_properties(unit PROPERTIES FIXTURES_REQUIRED d3d_shader_cache)
 
-#add_subdirectory(tools/testapp)
+add_subdirectory(tools/testapp)

@@ -21,8 +21,9 @@ public:
     static constexpr unsigned kResumeFrames = 10;
 
     // Once per Present: the CameraFlags of the frame's record (0 without one)
-    // and GameCursorShowing. The reason to keep DLSS-G off, or empty. The
-    // first sign of a menu counts at once.
+    // and GameCursorShowing. The reason to keep DLSS-G off, or empty. A menu
+    // is a cursor that both Unity and Windows show, or Windows alone while
+    // Unity's state is unknown; the first sign of one counts at once.
     std::string Update(uint32_t cameraFlags, bool cursorShowing);
     // The last Update was the first one without a reason after a pause.
     bool Resumed() const { return resumed_; }

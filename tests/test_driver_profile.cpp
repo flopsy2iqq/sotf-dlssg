@@ -186,7 +186,7 @@ TEST(DriverProfile_TheNvidiaAppsGlobalOverridesGiveOneNote) {
     CHECK(warned == std::vector<DriverProfileNote>{Warning(FgWarning("global", 1, "MFG-Unlocker"))});
 }
 
-// Warnings come first, and the panel shows the first warning; a note only
+// Warnings come first, and the settings row shows the first warning; a note only
 
 TEST(DriverProfile_WarningsComeFirst) {
     DriverProfileReport r;

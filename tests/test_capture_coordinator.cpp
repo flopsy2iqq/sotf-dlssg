@@ -334,7 +334,7 @@ TEST(Coordinator_ACaptureDoesNotReleaseTheWaitForTheD3D12Queue) {
     const uint64_t w = r.fences->Next();
     REQUIRE(SUCCEEDED(queue->Wait(hold.Get(), 1)));
     REQUIRE(SUCCEEDED(queue->Signal(r.fences->Shared12(), w)));
-    // Frame N+1 on D3D11: CSP's evaluate is captured, then its Present waits for W.
+    // Frame N+1 on D3D11: the game's evaluate is captured, then its Present waits for W.
     r.coord->OnEvaluate(r.Inputs(s));
     REQUIRE(SUCCEEDED(ctx4->Wait(r.fences->Shared11(), w)));
     REQUIRE(SUCCEEDED(ctx4->Signal(marker.Get(), 1)));
@@ -368,7 +368,7 @@ TEST(Coordinator_NullResourcesGiveNoCaptureAndKeepTheSlot) {
     in.depth = nullptr;
     r.coord->OnEvaluate(in);
     FrameCapture f = r.coord->EndFrame();
-    CHECK_EQ(f.evaluates, 1u);  // CSP's evaluate: it counts and emits markers
+    CHECK_EQ(f.evaluates, 1u);  // the game's evaluate: it counts and emits markers
     CHECK(!f.captured);
     CHECK(Has(f.reason, "no depth"));
     CHECK(r.slots->HasTextures(f.slot));  // not destroyed
@@ -658,8 +658,8 @@ TEST(Coordinator_ResetIsOredAcrossTheFramesEvaluates) {
     CHECK(!r.coord->EndFrame().params.ngxReset);
 }
 
-// Review finding F4 (and phase-1 item S5): when CSP stops calling DLSS, the
-// source-view cache must not keep CSP's depth texture alive for the rest of
+// Review finding F4 (and phase-1 item S5): when the game stops calling DLSS, the
+// source-view cache must not keep the game's depth texture alive for the rest of
 // the session. After 60 frames without a counted evaluate it is released,
 // and the next evaluate captures as before.
 TEST(Coordinator_ReleasesTheGamesDepthTextureWhenDlssStops) {

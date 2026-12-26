@@ -10,7 +10,7 @@
 namespace sfg {
 
 // D3D11: a ring of 4 {TIMESTAMP_DISJOINT, TIMESTAMP begin, TIMESTAMP end}
-// query sets. Begin/End bracket the bridge's copy on CSP's context.
+// query sets. Begin/End bracket the bridge's copy on the game's context.
 // Collect() reads finished sets with D3D11_ASYNC_GETDATA_DONOTFLUSH and never
 // blocks; a set that is not ready is skipped (its slot is reused later).
 class GpuTimer11 {

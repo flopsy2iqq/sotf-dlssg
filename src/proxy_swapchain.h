@@ -1,5 +1,5 @@
 #pragma once
-// The D3D11-facing swap chain CSP and ReShade see (spec 6.3).
+// The D3D11-facing swap chain the game see (spec 6.3).
 #include <windows.h>
 #include <d3d11_4.h>
 #include <dxgi1_6.h>

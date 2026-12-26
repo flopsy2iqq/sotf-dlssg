@@ -194,7 +194,7 @@ void SetCameraSourceProblem(const std::string& text) {
 
 uint32_t UnityStateFlags() {
     uint32_t flags = 0;
-    if (g_cursor_visible && g_cursor_visible()) flags |= kCamCursorVisible;
+    if (g_cursor_visible) flags |= g_cursor_visible() ? kCamCursorKnown | kCamCursorVisible : kCamCursorKnown;
     if (g_time_scale && g_time_scale() == 0.0f) flags |= kCamPaused;
     return flags;
 }

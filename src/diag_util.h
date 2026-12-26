@@ -1,6 +1,6 @@
 #pragma once
-// Diagnostics for GitHub issue 10 (NVIDIA driver 621.01: the device of CSP's
-// DLSS evaluate is not the device CSP created its swap chain with): one-line
+// Diagnostics for GitHub issue 10 (NVIDIA driver 621.01: the device of the game's
+// DLSS evaluate is not the device the game created its swap chain with): one-line
 // descriptions of code addresses, COM objects, D3D11 devices and windows for
 // bridge.log, the process's modules outside the Windows folder, and the
 // devices of the swap chains the factory hook passed through. Logging only:

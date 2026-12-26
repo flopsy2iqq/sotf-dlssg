@@ -60,10 +60,10 @@ struct SpoofDecision {
 };
 
 // Pure, in this order:
-//  1. the game folder's version.dll is loaded and is the pin: AlreadyLoaded;
+//  1. The game folder's version.dll is loaded and is the pin: AlreadyLoaded;
 //  2. the installer's copy exists: LoadOwn when it is the pin, or anything but
 //     MFG-Unlocker with spoof_load_any=1; Refused otherwise;
-//  3. the game folder's version.dll exists, is not loaded and is the pin:
+//  3. The game folder's version.dll exists, is not loaded and is the pin:
 //     LoadGameFolder;
 //  4. NotPresent. Another mod's version.dll in the game folder (RedLoader) is
 //     named in the reason and left alone.

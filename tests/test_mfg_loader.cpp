@@ -175,7 +175,7 @@ TEST(Mfg_TheLoadLineNamesThePathTheFileVersionAndTheTime) {
     CHECK(odd.find("does not export MfgUnlockSingleModuleQuery") != std::string::npos);
 }
 
-// MFG-Unlocker was loaded for the adapter DXGI enumerates first; CSP may
+// MFG-Unlocker was loaded for the adapter DXGI enumerates first; the game may
 // still render on another one (an Optimus laptop without a GPU preference).
 TEST(Mfg_ARenderAdapterThatIsNotAnRtx40IsReportedWhenItIsLoaded) {
     CHECK(MfgRenderAdapterNote(false, false, "Intel(R) Iris(R) Xe Graphics").empty());
@@ -185,9 +185,9 @@ TEST(Mfg_ARenderAdapterThatIsNotAnRtx40IsReportedWhenItIsLoaded) {
     CHECK(n.find("not an RTX 40") != std::string::npos);
 }
 
-// The adapter the bootstrap expects the game to render on, before CSP made
+// The adapter the bootstrap expects the game to render on, before the game made
 // its device: DXGI's first hardware adapter when it is NVIDIA, else the only
-// NVIDIA adapter (an Optimus laptop without a GPU preference, where CSP's
+// NVIDIA adapter (an Optimus laptop without a GPU preference, where the game's
 // SELECT_ADAPTER may still pick it); the bridge runs only on NVIDIA.
 TEST(Mfg_TheRenderAdapterIsPredictedFromTheAdapterList) {
     const AdapterId intel{0x8086, 0xA7A0, false, "Intel(R) Iris(R) Xe Graphics"};

@@ -26,7 +26,7 @@ constexpr NgxResult kNgxFail = static_cast<NgxResult>(0xBAD00000u);
 constexpr uint32_t kNgxFeatureSuperSampling = 1;
 constexpr uint32_t kNgxFeatureRayReconstruction = 13;
 
-// NVSDK_NGX_DLSS_Feature_Flags (nvsdk_ngx_defs.h): CSP passes MVLowRes (2).
+// NVSDK_NGX_DLSS_Feature_Flags (nvsdk_ngx_defs.h).
 constexpr uint32_t kNgxDlssFlagIsHDR = 1u << 0;
 constexpr uint32_t kNgxDlssFlagMVLowRes = 1u << 1;
 constexpr uint32_t kNgxDlssFlagMVJittered = 1u << 2;
@@ -51,7 +51,7 @@ constexpr const char* kSubrectHeight = "DLSS.Render.Subrect.Dimensions.Height";
 }  // namespace ngxkey
 
 // Keys that only a denoiser feature sets: DLSS-D (Ray Reconstruction) and DLSS
-// NR, the "DLSS Neural Rendering" feature CSP creates through nvngx_dlssnr.dll.
+// NR, the "DLSS Neural Rendering" feature CSP (Assetto Corsa) creates through nvngx_dlssnr.dll.
 // If one is present the block is not the super-resolution feature the bridge
 // mirrors (spec 6.5, ngx review F4). A key this runtime does not know answers a
 // non-Success code, so a wrong name is only ever a false negative.

@@ -213,7 +213,7 @@ public:
     static std::unique_ptr<D3D12Presenter> Create(const PresenterCreateInfo& info, std::string* error);
     ~D3D12Presenter();  // CPU-signals pending_wait, drains (500 ms max), stops the watchdog, releases
 
-    // One CSP frame (spec 7 steps 4-7 without Streamline):
+    // One game frame (spec 7 steps 4-7 without Streamline):
     //  - stall handling first (TakeStallPending / stalled mode / 4 s rule);
     //  - ctx4->Wait(shared11, previous frame value) so the shared texture is
     //    free, record pending_wait; CopyResource(shared tex, source) bracketed
@@ -288,7 +288,7 @@ public:
         bool maxKnown = false;   // framesMax is Streamline's answer (0 then means a failed query: 2X only)
         std::string note;        // why used < requested (the clamp and the video memory fallback); empty otherwise
     };
-    // The presenting thread's view (tests, and the status the panel shows).
+    // The presenting thread's view (tests, and the status the settings row shows).
     FgMultiplierStatus FgMultiplier() const;
 
 private:

@@ -128,9 +128,10 @@ void Probe::SampleDepth(ID3D11DeviceContext* ctx, ID3D11Texture2D* depth, uint32
         depth_pending_ = false;
         ++depth_lines_;
         const double top = (mean[0] + mean[1]) / 2, bottom = (mean[2] + mean[3]) / 2;
-        Line("depth handed to DLSS-G (flip_inputs=%d): mean of the upper rows %.6f, of the lower rows %.6f; the %s "
-             "part is nearer (looking straight ahead outdoors it must be the lower one)",
-             depth_flipped_ ? 1 : 0, top, bottom, top > bottom ? "UPPER" : "lower");
+        Line("depth handed to DLSS-G (flip_inputs=%d): mean of the upper rows %.6f, of the lower rows %.6f; %s "
+             "(looking straight ahead outdoors the lower part must be nearer)",
+             depth_flipped_ ? 1 : 0, top, bottom,
+             top > bottom ? "the UPPER part is nearer" : top < bottom ? "the lower part is nearer" : "no difference");
         return;
     }
     if (depth_samples_++ % 600 != 300) return;

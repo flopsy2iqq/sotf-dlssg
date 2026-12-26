@@ -1,6 +1,6 @@
 // D3D12Presenter on its own: creation, frames, resize, pixels reaching the
 // D3D12 back buffer, statistics, the SOTFDLSSG_DEBUG_STALL_MS hook and the 4 s
-// give-up rule. Every test uses a hidden (never shown) window of class "acsW".
+// give-up rule. Every test uses a hidden (never shown) window of class "UnityWndClass".
 #include <windows.h>
 #include <d3d11_4.h>
 #include <dxgi1_6.h>
@@ -54,7 +54,7 @@ private:
     bool had_ = false;
 };
 
-// A hidden top-level window of class "acsW", like AC's main window.
+// A hidden top-level window of class "UnityWndClass", like the game's.
 class GameWindow {
 public:
     GameWindow(int width, int height) {
@@ -62,16 +62,16 @@ public:
         wc.cbSize = sizeof(wc);
         wc.lpfnWndProc = DefWindowProcW;
         wc.hInstance = GetModuleHandleW(nullptr);
-        wc.lpszClassName = L"acsW";
+        wc.lpszClassName = L"UnityWndClass";
         registered_ = RegisterClassExW(&wc) != 0;
         RECT rc{0, 0, width, height};
         AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-        hwnd_ = CreateWindowExW(0, L"acsW", L"sfg presenter test", WS_OVERLAPPEDWINDOW, 0, 0, rc.right - rc.left,
+        hwnd_ = CreateWindowExW(0, L"UnityWndClass", L"sfg presenter test", WS_OVERLAPPEDWINDOW, 0, 0, rc.right - rc.left,
                                 rc.bottom - rc.top, nullptr, nullptr, wc.hInstance, nullptr);
     }
     ~GameWindow() {
         if (hwnd_) DestroyWindow(hwnd_);
-        if (registered_) UnregisterClassW(L"acsW", GetModuleHandleW(nullptr));
+        if (registered_) UnregisterClassW(L"UnityWndClass", GetModuleHandleW(nullptr));
     }
     GameWindow(const GameWindow&) = delete;
     GameWindow& operator=(const GameWindow&) = delete;

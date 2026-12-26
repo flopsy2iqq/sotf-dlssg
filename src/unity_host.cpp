@@ -19,6 +19,7 @@ constexpr ULONGLONG kGiveUpMs = 5 * 60 * 1000;
 
 std::atomic<bool> g_started{false};
 std::atomic<bool> g_done{false};
+std::atomic<unsigned> g_generation{0};  // tests only: a reset ends an older thread
 std::mutex g_config_mu;
 Config g_config;
 
@@ -47,8 +48,9 @@ LRESULT CALLBACK OnMessage(int code, WPARAM w, LPARAM l) {
 DWORD WINAPI HostThread(void* param) {
     const DWORD tid = GetWindowThreadProcessId(static_cast<HWND>(param), nullptr);
     const ULONGLONG start = GetTickCount64();
+    const unsigned generation = g_generation;
     HHOOK hook = nullptr;
-    while (!g_done && tid) {
+    while (!g_done && tid && generation == g_generation) {
         if (GetTickCount64() - start > kGiveUpMs) {
             LOGW("unity: the game's scripting runtime was not ready after 5 minutes; no camera, so no DLSS-G");
             SetCameraSourceProblem("the camera hook is not installed: the game's scripting runtime was never ready");
@@ -124,6 +126,7 @@ void StartUnityHost(HWND mainWindow, const Config& config) {
 bool UnityHostDone() { return g_done; }
 
 void ResetUnityHostForTest() {
+    ++g_generation;
     RemoveGameMenu();
     RemoveHudlessEvent();
     RemoveUnityCamera();

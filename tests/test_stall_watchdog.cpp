@@ -110,7 +110,7 @@ TEST(StallWatchdog_ReleasesStuckD3D11Wait) {
     CHECK(wd.MsSinceProgress() >= kStallMs);
     CHECK_EQ(rig.fences->ProgressValue(), 0ull);
 
-    // The CPU signal released CSP's D3D11 queue.
+    // The CPU signal released the game's D3D11 queue.
     const ULONGLONG q0 = GetTickCount64();
     bool done = false;
     while (!done && GetTickCount64() - q0 < 5000) {

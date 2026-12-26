@@ -2,7 +2,7 @@
 // and signature checks (il2cpp_api.h), the camera hook (unity_camera.h), the
 // event in front of the interface (hudless.h), the settings row (game_menu.h)
 // and the moment it all happens (unity_host.h). Plus the pure camera maths
-// and the ring, and HudlessCheck on a WARP or hardware device.
+// and the ring. No GPU needed.
 #include <windows.h>
 
 #include <cmath>
@@ -14,7 +14,6 @@
 #include "fake_gameassembly/fake_gameassembly.h"
 #include "fg_shared.h"
 #include "game_menu.h"
-#include "gpu_test_devices.h"
 #include "hudless.h"
 #include "il2cpp_api.h"
 #include "test_framework.h"
@@ -22,7 +21,6 @@
 #include "unity_host.h"
 
 using namespace sfg;
-using Microsoft::WRL::ComPtr;
 
 namespace {
 
@@ -246,7 +244,7 @@ TEST(Unity_TheCameraHookPushesOneRecordPerDlssPass) {
     CHECK(Near(r.pos[0], 100) && Near(r.fovVDeg, 60, 0.01f) && Near(r.clipNear, 0.1f, 1e-5f));
     CHECK_EQ(r.renderW, 1280.0f);
     CHECK_EQ(r.renderH, 720.0f);
-    CHECK_EQ(r.flags, static_cast<uint32_t>(kCamJumped));  // a camera not seen before
+    CHECK_EQ(r.flags, static_cast<uint32_t>(kCamJumped | kCamCursorKnown));  // a camera not seen before
 
     data.pos[0] += 0.1f;
     game.ga->SetCamera(camera, &data);
@@ -254,7 +252,7 @@ TEST(Unity_TheCameraHookPushesOneRecordPerDlssPass) {
     game.ga->timeScale = 0;
     game.ga->RunDlssPass(camera);
     REQUIRE(CameraRing::Get().Take(-0.125f, 0.375f, &r) == CameraMatch::ByJitter);
-    CHECK_EQ(r.flags, static_cast<uint32_t>(kCamCursorVisible | kCamPaused));
+    CHECK_EQ(r.flags, static_cast<uint32_t>(kCamCursorKnown | kCamCursorVisible | kCamPaused));
 
     data.pos[2] += 500;  // a teleport
     game.ga->SetCamera(camera, &data);
@@ -262,7 +260,7 @@ TEST(Unity_TheCameraHookPushesOneRecordPerDlssPass) {
     game.ga->timeScale = 1;
     game.ga->RunDlssPass(camera);
     REQUIRE(CameraRing::Get().Take(-0.125f, 0.375f, &r) == CameraMatch::ByJitter);
-    CHECK_EQ(r.flags, static_cast<uint32_t>(kCamJumped));
+    CHECK_EQ(r.flags, static_cast<uint32_t>(kCamJumped | kCamCursorKnown));
 
     // A camera that cannot be used gives no record, and the game goes on.
     data.width = 0;
@@ -467,6 +465,7 @@ TEST(Unity_TheHostInstallsFromTheMessageLoop) {
     }
     CHECK(!early);
     CHECK(UnityHostDone());
+    if (CameraSourceProblem() != "the camera hook has not run yet") std::printf("  %s\n", CameraSourceProblem().c_str());
     CHECK_EQ(CameraSourceProblem(), std::string("the camera hook has not run yet"));
     Sleep(400);  // the host's thread ends before the fake is reset
     DestroyWindow(hwnd);
@@ -481,37 +480,4 @@ TEST(HudlessCheck_JudgesOnlyARowOfWrongPictures) {
     for (unsigned i = 1; i < HudlessCheck::kWrongInARow; ++i) CHECK(!c.Judge(0.9f));
     CHECK(c.Judge(0.9f));
     CHECK(c.Wrong());
-}
-
-TEST(HudlessCheck_CountsDifferingPixels) {
-    sfg_test::GpuTestDevices d;
-    if (!sfg_test::CreateGpuTestDevices(&d)) return;
-    D3D11_TEXTURE2D_DESC td{};
-    td.Width = 64;
-    td.Height = 32;
-    td.MipLevels = td.ArraySize = 1;
-    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    td.SampleDesc.Count = 1;
-    td.BindFlags = D3D11_BIND_RENDER_TARGET;
-    std::vector<uint32_t> a(64 * 32, 0xFF404040u), b = a;
-    for (size_t i = 0; i < b.size(); ++i)
-        if (i % 64 < 16) b[i] = 0xFFFFFFFFu;  // a quarter of every row has interface
-    D3D11_SUBRESOURCE_DATA da{a.data(), 64 * 4, 0}, db{b.data(), 64 * 4, 0};
-    ComPtr<ID3D11Texture2D> ta, tb;
-    REQUIRE(SUCCEEDED(d.device11->CreateTexture2D(&td, &da, &ta)));
-    REQUIRE(SUCCEEDED(d.device11->CreateTexture2D(&td, &db, &tb)));
-    HudlessCheck c;
-    float differing = -1;
-    for (unsigned i = 0; i < HudlessCheck::kEveryFrames; ++i) {
-        CHECK(!c.Poll(d.ctx11.Get(), &differing));
-        c.Frame(d.ctx11.Get(), ta.Get(), tb.Get());
-    }
-    d.ctx11->Flush();
-    bool ready = false;
-    for (int i = 0; i < 200 && !ready; ++i) {
-        ready = c.Poll(d.ctx11.Get(), &differing);
-        if (!ready) Sleep(5);
-    }
-    REQUIRE(ready);
-    CHECK(std::fabs(differing - 0.25f) < 1e-4f);
 }

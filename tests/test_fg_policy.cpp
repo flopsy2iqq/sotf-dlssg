@@ -789,7 +789,7 @@ TEST(VramAuto_ASmallShortfallAt2XIsTight) {
     CHECK_EQ(d.note,
              std::string("video memory is tight (346 MiB free for 380 MiB); frame generation on anyway "
                          "(fg_vram_headroom_mib=auto)"));
-    // A number: exactly the refusal of before, with the note for the panel.
+    // A number: exactly the refusal of before, with the note for the settings row.
     d = DecideVramMultiplier(2, at2, nullptr, false);
     CHECK(!d.check.ok);
     CHECK(!d.tight);
@@ -834,7 +834,7 @@ TEST(VramAuto_TheToleranceBoundaries) {
 }
 
 // A number that keeps DLSS-G off keeps the guard's reason of before, and
-// the panel's note says what to lower. Where auto would run DLSS-G instead
+// the settings row's note says what to lower. Where auto would run DLSS-G instead
 // (the first installs' 512 on the 4 GB laptop: 346 MiB free for a 283 MiB
 // estimate), the presenter switches the session to auto (VramHeadroomFix
 // below), so no note asks the user to do it.
@@ -1056,7 +1056,7 @@ TEST(VramHeadroomFix_AHigherMultiplierThatAutoRunsIsSwitchedToo) {
     CHECK(Decide(c) == VramHeadroomAction::SwitchToAuto);
 }
 
-// The log line and the panel's note of the switch, saved or not.
+// The log line and the settings row's note of the switch, saved or not.
 TEST(VramHeadroomFix_TheLogLineAndTheNoteSayWhatChanged) {
     CHECK_EQ(VramHeadroomSwitchLog(512, true, ""),
              std::string("fg_vram_headroom_mib=512 kept frame generation off; switched to auto and saved it to "

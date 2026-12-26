@@ -16,6 +16,7 @@
 #include "depth_blit_cs.h"
 #include "fence_pair.h"
 #include "gpu_test_devices.h"
+#include "hudless.h"
 #include "test_framework.h"
 
 using Microsoft::WRL::ComPtr;
@@ -271,7 +272,7 @@ struct Sources {
     std::vector<uint32_t> mv;
 };
 
-// R32_TYPELESS depth (DSV | SRV, as CSP's) and R16G16_FLOAT motion vectors.
+// R32_TYPELESS depth (DSV | SRV, as the game's) and R16G16_FLOAT motion vectors.
 Sources MakeGameSources(sfg_test::GpuTestDevices& d, UINT dw, UINT dh, UINT mw, UINT mh, uint32_t seed = 7) {
     Sources s;
     s.expected_depth = FloatDepth(dw, dh);
@@ -489,7 +490,7 @@ TEST(CaptureSlots_MatchesComparesFormatSizeAndSampleDesc) {
     const UINT dsvSrv = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
     const UINT rtSrv = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
 
-    // Another resource with equal descs matches (CSP ping-pongs its MVs).
+    // Another resource with equal descs matches (the game ping-pongs its MVs).
     auto depth2 = MakeTex(dev, 64, 48, DXGI_FORMAT_R32_TYPELESS, dsvSrv);
     auto mvec2 = MakeTex(dev, 32, 24, DXGI_FORMAT_R16G16_FLOAT, rtSrv);
     REQUIRE(depth2 && mvec2);
@@ -805,7 +806,7 @@ TEST(CaptureSlots_CopyRereadsADepthSourceWithoutAShaderBinding) {
     REQUIRE(slots->Copy(ctx, 0, depth.Get(), base.mvec.Get(), &err));
     CHECK(SameFloats(AsFloats(ReadBack11(dev, ctx, slots->Depth11(0), 4)), first));
 
-    // CSP renders the next frame into the same depth texture.
+    // The game renders the next frame into the same depth texture.
     auto next = MakeTex(dev, w, h, DXGI_FORMAT_R32_TYPELESS, 0, 1, 1, second.data(), w * 4);
     REQUIRE(next);
     ctx->CopyResource(depth.Get(), next.Get());
@@ -887,7 +888,7 @@ TEST(CaptureSlots_CopyRefusesSlotsThatDoNotMatch) {
     CHECK(slots->Copy(d.ctx11.Get(), 0, s.depth.Get(), s.mvec.Get(), &err));
 }
 
-// ------------------------------------------------------------ CSP's state is untouched
+// ------------------------------------------------------------ the game's state is untouched
 
 TEST(CaptureSlots_CopyRestoresComputeState) {
     sfg_test::GpuTestDevices d;
@@ -1149,7 +1150,7 @@ TEST(CaptureSlots_ViewCacheDropsASourceUnusedForAFewCopies) {
     std::string err;
     auto slots = CaptureSlots::Create(d.device11.Get(), d.device12.Get(), &err);
     REQUIRE(slots != nullptr);
-    // After a resize CSP renders into a new depth; the old one must not stay
+    // After a resize the game renders into a new depth; the old one must not stay
     // alive in the cache although the cache is far from full.
     Sources oldDepth = MakeGameSources(d, 16, 16, 16, 16);
     Sources newDepth = MakeGameSources(d, 16, 16, 16, 16);
@@ -1201,4 +1202,39 @@ TEST(CaptureSlots_RecreateManyTimesReleasesEverything) {
     CHECK_EQ(RefCount(lowRes.mvec.Get()), mvecRefs);
     CHECK_EQ(RefCount(d.device11.Get()), dev11Refs);
     CHECK_EQ(RefCount(d.device12.Get()), dev12Refs);
+}
+
+// ------------------------------------------------------------ the check of the HUD-less copy
+
+TEST(HudlessPixels_CountsTheDifferingOnes) {
+    sfg_test::GpuTestDevices d;
+    if (!sfg_test::CreateGpuTestDevices(&d)) return;
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = 64;
+    td.Height = 32;
+    td.MipLevels = td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET;
+    std::vector<uint32_t> a(64 * 32, 0xFF404040u), b = a;
+    for (size_t i = 0; i < b.size(); ++i)
+        if (i % 64 < 16) b[i] = 0xFFFFFFFFu;  // a quarter of every row has interface
+    D3D11_SUBRESOURCE_DATA da{a.data(), 64 * 4, 0}, db{b.data(), 64 * 4, 0};
+    ComPtr<ID3D11Texture2D> ta, tb;
+    REQUIRE(SUCCEEDED(d.device11->CreateTexture2D(&td, &da, &ta)));
+    REQUIRE(SUCCEEDED(d.device11->CreateTexture2D(&td, &db, &tb)));
+    HudlessCheck c;
+    float differing = -1;
+    for (unsigned i = 0; i < HudlessCheck::kEveryFrames; ++i) {
+        CHECK(!c.Poll(d.ctx11.Get(), &differing));
+        c.Frame(d.ctx11.Get(), ta.Get(), tb.Get());
+    }
+    d.ctx11->Flush();
+    bool ready = false;
+    for (int i = 0; i < 200 && !ready; ++i) {
+        ready = c.Poll(d.ctx11.Get(), &differing);
+        if (!ready) Sleep(5);
+    }
+    REQUIRE(ready);
+    CHECK(std::fabs(differing - 0.25f) < 1e-4f);
 }

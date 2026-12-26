@@ -1,8 +1,8 @@
 #pragma once
-// Minimal INI reader for CSP/AC config files and our own config.
+// Minimal INI reader for sotf-dlssg.ini.
 // Rules: sections "[NAME]"; "KEY=VALUE" lines; section and key names are
 // case-insensitive; lines starting with ';' or '#' are comments; a value ends
-// at the first ';' (CSP writes "ACTIVE=0 ; Active; 1 or 0"); values and names
+// at the first ';' ("enabled=0 ; off"); values and names
 // are trimmed; for a repeated key the last one wins; a UTF-8 BOM is skipped.
 #include <map>
 #include <optional>
@@ -40,7 +40,7 @@ std::optional<long long> ToInt(const std::optional<std::string>& value);
 
 using IniKeyValues = std::vector<std::pair<std::string, std::string>>;
 
-// Key-level edit of INI text, read with IniFile's rules (the panel's "Save as
+// Key-level edit of INI text, read with IniFile's rules (the settings row's "Save as
 // default", spec 6.9). Every byte stays as it was except:
 //  - in every section named `section` (case-insensitive; the reader merges
 //    repeated sections), every line of one of the keys gets the new value in

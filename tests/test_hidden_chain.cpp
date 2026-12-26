@@ -23,7 +23,7 @@ namespace {
 
 constexpr DXGI_USAGE kGameUsage = DXGI_USAGE_SHADER_INPUT | DXGI_USAGE_RENDER_TARGET_OUTPUT;
 
-// CSP's main swap chain description (spec section 4), at the given size.
+// The game's main swap chain description (spec section 4), at the given size.
 DXGI_SWAP_CHAIN_DESC1 GameDesc(UINT w, UINT h, DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM) {
     DXGI_SWAP_CHAIN_DESC1 d{};
     d.Width = w;
@@ -177,7 +177,7 @@ TEST(HiddenChain_Buffer0TakesUnormAndSrgbRenderTargetViews) {
     auto hidden = CreateChain(d, 1280, 720);
     REQUIRE(hidden);
 
-    // CSP's view (NULL description) and ReShade's two views.
+    // The game's view (NULL description) and ReShade's two views.
     ComPtr<ID3D11RenderTargetView> csp, unorm, srgb;
     CHECK(SUCCEEDED(CreateRtv(d.device11.Get(), hidden->Buffer0(), DXGI_FORMAT_UNKNOWN, &csp)));
     CHECK(SUCCEEDED(CreateRtv(d.device11.Get(), hidden->Buffer0(), DXGI_FORMAT_R8G8B8A8_UNORM, &unorm)));

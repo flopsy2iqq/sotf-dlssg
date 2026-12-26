@@ -12,7 +12,7 @@ bool CreateOn(IDXGIAdapter1* adapter, GpuTestDevices* out) {
     const D3D_FEATURE_LEVEL fl11 = D3D_FEATURE_LEVEL_11_0;
     ComPtr<ID3D11Device> dev11;
     ComPtr<ID3D11DeviceContext> ctx11;
-    // D3D_DRIVER_TYPE_UNKNOWN with an explicit adapter, flags 0, FL 11_0: as CSP does.
+    // D3D_DRIVER_TYPE_UNKNOWN with an explicit adapter, flags 0, FL 11_0: as the game does.
     HRESULT hr = D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, &fl11, 1, D3D11_SDK_VERSION, &dev11,
                                    nullptr, &ctx11);
     if (FAILED(hr)) {

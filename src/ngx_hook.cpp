@@ -16,7 +16,7 @@
 #include "module_version.h"
 
 // Everything here is noexcept with a catch-all (spec 9): a detour must never let
-// an exception escape into CSP's render thread. The original NGX call is always
+// an exception escape into the game's render thread. The original NGX call is always
 // made first and its result returned unchanged; the sink is touched only after,
 // and only for counted calls.
 
@@ -26,7 +26,7 @@ namespace {
 constexpr int kMaxLayers = 16;
 
 // Depth of NGX calls this thread is currently inside. Only the outermost is
-// CSP's; anything nested is NGX calling its own plumbing (spec 6.5).
+// the game's; anything nested is NGX calling its own plumbing (spec 6.5).
 thread_local int t_nest = 0;
 
 // Depth of sink calls this thread is inside (it then holds sinkLock shared).
@@ -451,7 +451,7 @@ const char* DenoiserKeyIn(const NgxParameter* p) {
     return nullptr;
 }
 
-// The first denoiser scalar key present in p, or nullptr; logged only. CSP
+// The first denoiser scalar key present in p, or nullptr; logged only. The game
 // 0.3.0-preview622 sets DLSSNR.Hint.Render.Preset on its SuperSampling create
 // block, so a scalar hint is no evidence of a denoiser. NR and RR are told
 // apart by feature id and by module (nvngx_dlssnr.dll, nvngx_dlssd.dll).
@@ -555,7 +555,7 @@ bool HookModuleLocked(HMODULE m, bool isHostExe) {
 
     // Another mod's hook on an entry point (MinHook's 5-byte E9 jump, or a
     // 14-byte FF 25 jump as dlss5-bridge 1.4.12 writes): our patch over it
-    // would break that hook, and the game with it, at CSP's first DLSS call.
+    // would break that hook, and the game with it, at the game's first DLSS call.
     // The module is left alone; its owner is named in the log.
     const struct {
         const char* name;
@@ -903,7 +903,7 @@ NgxResult NgxHook::DispatchCreate(int slot, ID3D11DeviceContext* ctx, uint32_t f
         const bool denoiser = denoiserKey != nullptr;
         if (denoiser && featureId == kNgxFeatureSuperSampling) {
             // Shown once, so an in-game log says why a SuperSampling feature was
-            // not mirrored if CSP ever shares one parameter block with its NR.
+            // not mirrored if the game ever shares one parameter block with its NR.
             static LONG said = 0;
             if (InterlockedCompareExchange(&said, 1, 0) == 0)
                 LOGW("ngx: a SuperSampling create carries the denoiser input %s; not captured", denoiserKey);
@@ -1010,7 +1010,7 @@ NgxResult NgxHook::DispatchEvaluate(int slot, bool isC, ID3D11DeviceContext* ctx
             in.createFlags = static_cast<uint32_t>(flags);
         }
 
-        // Resource pointers are read on every evaluate (CSP ping-pongs its MV
+        // Resource pointers are read on every evaluate (the game ping-pongs its MV
         // textures, spec 6.5).
         ID3D11Resource* depth = nullptr;
         ID3D11Resource* mvec = nullptr;
