@@ -63,3 +63,9 @@ Run them in a command prompt in the unpacked folder:
 | `install.bat -NoSpoof` | RTX 20 and 30: without dlssg_for_sm86 (frame generation then does not run) |
 | `install.bat -NoMfgUnlocker` | RTX 40: without MFG-Unlocker (2X only) |
 | `install.bat -SmoothMotion Keep` | leaves the NVIDIA driver profile alone |
+
+## Support
+
+sotf-dlssg is free. If it helped, you can [buy the author a coffee on Ko-fi](https://ko-fi.com/flopsy2iq). It is optional.
+
+[![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/flopsy2iq)
