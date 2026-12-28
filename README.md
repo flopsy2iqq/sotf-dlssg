@@ -20,6 +20,8 @@ Sons Of The Forest has DLSS upscaling, but no frame generation. The game draws w
 - Depth and motion vectors come from the DLSS upscaling that the game already runs.
 - It is one DLL and one folder. No mod loader is needed, and RedLoader and its mods stay as they are.
 
+**By the same author:** [SOTF Complete](https://flopsy2iqq.github.io/sotf-complete/), a free overhaul mod for Sons Of The Forest: light, weather, sound, building, interface and speed. It runs beside sotf-dlssg, and neither needs the other.
+
 ## Supported graphics cards
 
 | Graphics card | 2X | 3X and 4X | What the installer adds |
